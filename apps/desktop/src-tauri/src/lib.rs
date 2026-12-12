@@ -73,6 +73,7 @@ pub fn run() {
             commands::compare_providers,
             commands::get_usage_summary,
             commands::get_provider_usage,
+            commands::get_provider_quotas,
             permissions::respond_permission,
             cowork_runner::cowork_start_run,
             cowork_runner::cowork_pause_run,

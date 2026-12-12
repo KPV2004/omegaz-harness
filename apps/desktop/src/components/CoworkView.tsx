@@ -459,8 +459,9 @@ export function CoworkView({
     return set;
   }, [providers]);
 
-  const toggleStepExpanded = (stepId: string) => {
-    setExpandedSteps((prev) => ({ ...prev, [stepId]: !prev[stepId] }));
+  /** `fallback` = whether the step is open when the user hasn't toggled it */
+  const toggleStepExpanded = (stepId: string, fallback = false) => {
+    setExpandedSteps((prev) => ({ ...prev, [stepId]: !(prev[stepId] ?? fallback) }));
   };
 
   // Native GUI folder picker
@@ -1577,8 +1578,8 @@ export function CoworkView({
                     const effectiveStatus: CoworkStep["status"] = isRunningThis
                       ? "running"
                       : step.status;
-                    const isExpanded =
-                      isRunningThis || Boolean(expandedSteps[step.id]);
+                    // the running step opens by default, but can be collapsed
+                    const isExpanded = expandedSteps[step.id] ?? isRunningThis;
                     const showLive =
                       liveTaskId === activeTask.id &&
                       (runningStepIdx === idx || (!isExecuting && lastRunIdx === idx));
@@ -1622,7 +1623,7 @@ export function CoworkView({
                           <button
                             type="button"
                             className="cw-step-head"
-                            onClick={() => toggleStepExpanded(step.id)}
+                            onClick={() => toggleStepExpanded(step.id, isRunningThis)}
                             aria-expanded={isExpanded}
                           >
                             <span className="cw-step-title">{step.title}</span>
@@ -1630,14 +1631,16 @@ export function CoworkView({
                               {isRunningThis && waitingForUser
                                 ? "Needs your OK"
                                 : isRunningThis
-                                ? "Working…"
+                                ? !isExpanded && stepActions.length > 0
+                                  ? `Working… · ${stepActions.length} actions`
+                                  : "Working…"
                                 : step.status === "needs_approval"
                                 ? "Waiting to start"
                                 : step.status === "failed"
                                 ? "Failed"
                                 : ""}
                             </span>
-                            {hasOutput && (
+                            {(hasOutput || stepActions.length > 0) && (
                               <Icon
                                 name={
                                   isExpanded ? "chevron-down" : "chevron-right"
@@ -1648,7 +1651,7 @@ export function CoworkView({
                             )}
                           </button>
 
-                          {stepActions.length > 0 && (
+                          {isExpanded && stepActions.length > 0 && (
                             <ActivityLog actions={stepActions} live={isRunningThis} />
                           )}
 

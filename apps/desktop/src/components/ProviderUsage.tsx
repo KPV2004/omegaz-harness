@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { formatIpcError, getProviderUsage } from "../ipc";
-import type { DailyProviderUsage, ProviderUsageDto, ProviderUsageTotals } from "../types";
+import { formatIpcError, getProviderQuotas, getProviderUsage } from "../ipc";
+import type {
+  DailyProviderUsage,
+  ProviderQuota,
+  ProviderUsageDto,
+  ProviderUsageTotals,
+  QuotaBucket,
+} from "../types";
 import { Icon } from "./Icon";
 import { ProviderIcon } from "./ProviderPicker";
 
@@ -94,6 +100,28 @@ export function ProviderUsage({
   }, [load, refreshKey]);
 
   const providers = data?.providers ?? [];
+
+  // plan limits: the CLI agents (they have subscriptions) plus anything used in this range
+  const [quotas, setQuotas] = useState<ProviderQuota[] | null>(null);
+  const quotaIds = useMemo(
+    () =>
+      [...new Set([...QUOTA_PROVIDERS, ...providers.map((p) => p.provider)])].sort(),
+    [providers]
+  );
+  useEffect(() => {
+    if (!isTauri) return;
+    let cancelled = false;
+    getProviderQuotas(quotaIds)
+      .then((q) => {
+        if (!cancelled) setQuotas(q);
+      })
+      .catch(() => {
+        if (!cancelled) setQuotas([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isTauri, quotaIds.join(","), refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const totalTurns = providers.reduce((n, p) => n + p.turns, 0);
   const totalTokens = providers.reduce((n, p) => n + p.prompt_tokens + p.output_tokens, 0);
   const totalCost = providers.reduce((n, p) => n + p.total_cost_usd, 0);
@@ -167,6 +195,8 @@ export function ProviderUsage({
             </div>
           </div>
 
+          <PlanLimits quotas={quotas} />
+
           <ShareBar providers={providers} totalTurns={totalTurns} />
 
           <ul className="pu-list">
@@ -185,6 +215,91 @@ export function ProviderUsage({
         </>
       )}
     </div>
+  );
+}
+
+/** CLI agents bought as a subscription: worth checking their remaining plan */
+const QUOTA_PROVIDERS = ["agy-cli", "claude-code", "gemini-cli", "opencode"];
+
+function formatResetIn(unixSecs: number | null): string | null {
+  if (!unixSecs) return null;
+  const diff = unixSecs - Date.now() / 1000;
+  if (diff <= 0) return "resets now";
+  const d = Math.floor(diff / 86_400);
+  const h = Math.floor((diff % 86_400) / 3600);
+  const m = Math.floor((diff % 3600) / 60);
+  if (d > 0) return `resets in ${d}d ${h}h`;
+  if (h > 0) return `resets in ${h}h ${m}m`;
+  return `resets in ${m}m`;
+}
+
+function windowLabel(b: QuotaBucket): string {
+  const w = b.window === "5h" ? "5-hour" : b.window === "weekly" ? "Weekly" : b.window;
+  return b.group ? `${b.group} · ${w}` : w;
+}
+
+/** Remaining 5-hour / weekly plan for each subscription agent. */
+function PlanLimits({ quotas }: { quotas: ProviderQuota[] | null }) {
+  if (quotas === null) {
+    return <div className="pu-limits-loading">Checking plan limits…</div>;
+  }
+  const withData = quotas.filter((q) => q.status === "ok" && q.buckets.length > 0);
+  const missing = quotas.filter((q) => q.status === "unavailable");
+  if (withData.length === 0 && missing.length === 0) return null;
+  return (
+    <section className="pu-limits" aria-label="Plan limits">
+      <div className="section-header">
+        <span className="section-title">Plan remaining</span>
+      </div>
+      <div className="pu-limits-grid">
+        {withData.map((q) => (
+          <article key={q.provider} className="pu-limit-card">
+            <header>
+              <ProviderIcon providerId={q.provider} size={14} />
+              <span className="pu-limit-name">{providerMeta(q.provider).label}</span>
+              {q.as_of && <span className="pu-muted">{formatAgo(q.as_of)}</span>}
+            </header>
+            {q.buckets.map((b, i) => {
+              const pct = Math.round(b.remaining_fraction * 100);
+              const level = pct <= 15 ? "is-low" : pct <= 40 ? "is-mid" : "is-ok";
+              return (
+                <div key={i} className="pu-bucket">
+                  <div className="pu-bucket-top">
+                    <span>{windowLabel(b)}</span>
+                    <span className={`pu-bucket-pct ${level}`}>{pct}% left</span>
+                  </div>
+                  <div
+                    className={`pu-bucket-bar ${level}`}
+                    role="meter"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={pct}
+                    aria-label={`${windowLabel(b)}: ${pct}% left`}
+                  >
+                    <span style={{ width: `${pct}%` }} />
+                  </div>
+                  {formatResetIn(b.resets_at) && (
+                    <span className="pu-bucket-reset">{formatResetIn(b.resets_at)}</span>
+                  )}
+                </div>
+              );
+            })}
+            {q.note && <p className="pu-limit-note">{q.note}</p>}
+          </article>
+        ))}
+      </div>
+      {missing.length > 0 && (
+        <ul className="pu-limit-missing">
+          {missing.map((q) => (
+            <li key={q.provider}>
+              <ProviderIcon providerId={q.provider} size={12} />
+              <strong>{providerMeta(q.provider).label}</strong>
+              <span>{q.note}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

@@ -1727,6 +1727,21 @@ fn get_provider_usage_in_home(
     })
 }
 
+/// Remaining plan quota (5-hour / weekly) for each provider, fetched in parallel.
+#[tauri::command]
+pub async fn get_provider_quotas(providers: Vec<String>) -> Vec<llm::quota::ProviderQuota> {
+    let mut set = JoinSet::new();
+    for (i, id) in providers.into_iter().enumerate() {
+        set.spawn(async move { (i, llm::quota::fetch_quota(id.trim()).await) });
+    }
+    let mut out = Vec::new();
+    while let Some(Ok(item)) = set.join_next().await {
+        out.push(item);
+    }
+    out.sort_by_key(|(i, _)| *i);
+    out.into_iter().map(|(_, q)| q).collect()
+}
+
 /// Usage split by provider (and model) over the last `days` days; `profile` filters.
 #[tauri::command]
 pub fn get_provider_usage(

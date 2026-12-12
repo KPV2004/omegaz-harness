@@ -248,16 +248,28 @@ interface ActivityLogProps {
 }
 
 /** Ordered list of what the provider did: Read …, Ran …, Searched … */
+/** While live, only the latest rows are shown; older ones fold behind a button. */
+const LIVE_VISIBLE_ROWS = 5;
+
 export function ActivityLog({ actions, live }: ActivityLogProps) {
+  const [showAll, setShowAll] = useState(false);
   if (actions.length === 0) return null;
   const failed = actions.filter((a) => a.state === "failed").length;
   const summary = `${actions.length} ${actions.length === 1 ? "action" : "actions"}${
     failed ? ` · ${failed} failed` : ""
   }`;
 
+  const hidden = live && !showAll ? Math.max(0, actions.length - LIVE_VISIBLE_ROWS) : 0;
   const rows = (
     <ol className="activity-log-list">
-      {actions.map((a, i) => {
+      {hidden > 0 && (
+        <li className="activity-more">
+          <button type="button" onClick={() => setShowAll(true)}>
+            {hidden} earlier {hidden === 1 ? "action" : "actions"}
+          </button>
+        </li>
+      )}
+      {actions.slice(hidden).map((a, i) => {
         const d = describeAction(a);
         return (
           <li key={i} className={`activity-row is-${a.state}`}>
