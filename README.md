@@ -1,0 +1,170 @@
+<div align="center">
+
+<img src="apps/desktop/src-tauri/icons/128x128@2x.png" width="112" alt="omegaZ icon" />
+
+# omegaZ (Ωz)
+
+**A local-first harness for AI agents.** Bring the coding agents you already use (Claude Code, Antigravity, Gemini CLI, OpenCode) or any API / local model, and get one calm desktop app around them: profiles, knowledge, mods, a sandbox, and an Allow / Deny prompt for everything they touch.
+
+[![CI](https://github.com/KPV2004/omegaz-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/KPV2004/omegaz-harness/actions/workflows/ci.yml)
+![Rust 2024](https://img.shields.io/badge/rust-2024_edition-orange)
+![Tauri 2](https://img.shields.io/badge/tauri-2-24c8db)
+![React 19](https://img.shields.io/badge/react-19-61dafb)
+
+</div>
+
+<p align="center">
+  <img src="docs/screenshots/cowork-running.png" width="820" alt="A Cowork task running: plan, live activity and a permission prompt" />
+</p>
+
+---
+
+## Why omegaZ
+
+Agent CLIs are powerful, but each one has its own login, its own config, its own idea of what it may change on your disk. omegaZ sits **around** them instead of replacing them:
+
+- **One place to talk to every agent.** Switch between Claude Code, Antigravity (`agy`), Gemini CLI, OpenCode, Ollama, and the Anthropic / OpenAI / Gemini APIs per message or per profile.
+- **You approve what they do.** File writes and shell commands show up as an Allow / Deny card with a diff or the exact command, for *every* CLI agent (Claude Code's stdio permission protocol, and the [Agent Client Protocol](https://agentclientprotocol.com) for the others).
+- **Nothing reaches your project unreviewed.** Cowork tasks run in a sandbox copy; you review the changeset file by file and apply what you want.
+- **Profiles keep worlds apart.** `company`, `personal`, `study`: each has its own agent, model, knowledge base and privacy level. Strict profiles only talk to the providers you allow, and secrets are redacted before anything leaves your machine.
+
+## Features
+
+### Chat
+- Streams answers with a live **activity log**: which file the agent reads, which command it runs, what failed and why.
+- **Workspace folder** per profile; agents run inside it, and proposed diffs get an **Apply / Undo** button (`git apply`, all-or-nothing).
+- `@` mentions for mods and files, `/` commands, **Knowledge** toggle for retrieval from your notes.
+
+<p align="center"><img src="docs/screenshots/chat.png" width="760" alt="Chat with activity log" /></p>
+
+### Cowork: hand off a multi-step task
+1. **Brief** – describe the goal, pick the folder, agent and rules (or start from a template for coding, data/SQL, research or learning).
+2. **Plan** – the agent proposes steps; edit, reorder or add steps before starting.
+3. **Work** – steps run in the **background** (switch pages, it keeps going) inside a **sandbox copy** of your project. Steer it mid-way, pause or stop at any time. A system notification tells you when it needs you.
+4. **Review** – every changed file as a diff: **Apply** or **Discard** one by one. If you edited a file meanwhile, omegaZ reports a conflict instead of overwriting it.
+
+| Plan | Review |
+|---|---|
+| <img src="docs/screenshots/cowork-plan.png" alt="Editable plan" /> | <img src="docs/screenshots/cowork-review.png" alt="Changes to review" /> |
+
+### Knowledge (hybrid RAG)
+- Drop Markdown, text and PDF files into a profile's knowledge folder (or the Knowledge page).
+- **SQLite FTS5 (BM25)** keyword search + **Ollama embeddings** (`bge-m3`), fused with **Reciprocal Rank Fusion**. Documents are chunked before embedding and re-indexed incrementally.
+- Wiki pages with `[[wikilinks]]`, backlinks and project scopes; "Ask AI about this page".
+
+### Mods & marketplace
+- A mod is a folder with `omegaz-mod.toml`: a system prompt, knowledge files and tools (argv commands).
+- Install from GitHub (`owner/repo[/subdir][@ref]`), discover mods by the `omegaz-mod` topic, pinned to a commit. Tools from GitHub mods always ask before running until you trust them.
+
+### Data / SQL, research, learning
+- Read-only SQL with two guards: an AST check (`sqlparser`) that rejects writes and multi-statements, and a read-only SQLite connection. Schema introspection is fed to the model.
+- `summarize` files, PDFs or URLs with clickable `[1]`, `[2]` citations.
+- `/learn` notes and **Auto-Learn**: the model proposes reusable notes from a conversation; nothing is saved until you confirm.
+
+### Usage, per provider
+Turns, tokens (in / out / cached), latency and estimated API cost, by provider and model, with a daily chart. Subscription CLIs and local models show as such instead of $0.
+
+<p align="center"><img src="docs/screenshots/usage.png" width="700" alt="Usage by provider" /></p>
+
+### And
+Quick Ask (⌘K, global ⌘⇧Space), side-by-side **Compare** across providers, declarative **themes** (TOML) with a glass mode, a collapsible sidebar, and an "Always allow" rule list per profile.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Desktop["apps/desktop (Tauri 2)"]
+    UI["React 19 UI<br/>Chat · Cowork · Knowledge · Mods · Usage"]
+    CMD["Tauri commands<br/>stream events · permission broker · Cowork runner"]
+    UI <-- "IPC + channels" --> CMD
+  end
+  CLI["crates/omegaz-cli<br/>omegaz REPL & commands"]
+  CORE["crates/omegaz-core"]
+  CMD --> CORE
+  CLI --> CORE
+  CORE --> P["LLM providers<br/>CLI agents (stream-json / ACP)<br/>Ollama · Anthropic · OpenAI · Gemini"]
+  CORE --> K["Knowledge<br/>SQLite FTS5 + embeddings"]
+  CORE --> M["Mods<br/>~/.omegaz/mods"]
+  CORE --> S["Cowork sandbox<br/>copy + private git baseline"]
+```
+
+| Crate / app | What lives there |
+|---|---|
+| `crates/omegaz-core` | config & profiles, privacy / redaction, LLM providers (`llm/`), ACP client, agent loop, mods & marketplace, RAG (`rag/`), Cowork (`cowork/`, sandbox), SQL guard & runner, patch apply, usage metering |
+| `crates/omegaz-cli` | the `omegaz` binary: REPL and one-shot commands |
+| `apps/desktop` | Tauri 2 shell (`src-tauri/`) and the React UI (`src/`) |
+
+Everything is stored locally under `~/.omegaz/` (config, profiles, knowledge, mods, themes, SQLite databases).
+
+## Getting started
+
+### Prerequisites
+- **Rust** (stable, 2024 edition) and **Node.js 20+**
+- `git` (used for patches and the Cowork sandbox)
+- At least one agent or model: e.g. [Claude Code](https://docs.anthropic.com/claude/docs/claude-code), Antigravity (`agy`), Gemini CLI, OpenCode, or [Ollama](https://ollama.com)
+- Linux only: the [Tauri system packages](https://tauri.app/start/prerequisites/) (`libwebkit2gtk-4.1-dev` etc.)
+
+### Desktop app
+```bash
+cd apps/desktop
+npm install
+npx tauri dev        # run in development
+npx tauri build      # build an installer
+```
+
+### CLI
+```bash
+cargo install --path crates/omegaz-cli   # installs `omegaz`
+omegaz init                              # create ~/.omegaz with default profiles
+omegaz providers                         # detect installed agent CLIs
+omegaz chat                              # interactive REPL
+omegaz ask "explain this repo" --provider claude-code
+```
+
+<details>
+<summary>More CLI commands</summary>
+
+| Command | What it does |
+|---|---|
+| `omegaz doctor` | check config, profiles and local tools |
+| `omegaz mod list \| install owner/repo \| trust \| search <query>` | manage mods and the marketplace |
+| `omegaz search <text>` | search the current repo (respects `.gitignore`) |
+| `omegaz sql-check "<sql>"` / `omegaz sql-run <db> "<sql>"` | read-only SQL guard / runner |
+| `omegaz -p company ask "…"` | use another profile for one command |
+| `omegaz summarize <file\|url> -q "<question>"` | summary with clickable `[1]`, `[2]` citations |
+| `omegaz learn "<title>" "<content>" --tag rust` | save a note to the profile's knowledge |
+| `omegaz rag-index` / `omegaz rag-search <query>` | build / query the knowledge index |
+
+</details>
+
+### Optional: semantic search
+```bash
+ollama pull bge-m3   # or use the "Install" button on the Knowledge page
+```
+Without it, Knowledge falls back to keyword (BM25) search.
+
+## Development
+
+```bash
+cargo fmt --all
+cargo clippy --workspace --all-targets
+cargo test --workspace                      # core + CLI + desktop backend
+cd apps/desktop && npm run build            # typecheck + bundle the UI
+```
+
+### CI / CD
+- **CI** (`.github/workflows/ci.yml`) on every push and pull request: frontend typecheck & build, `cargo fmt --check`, and clippy + tests on Linux and macOS.
+- **Release** (`.github/workflows/release.yml`) on a `v*` tag: builds the desktop app for macOS (universal), Linux and Windows with `tauri-action`, plus the `omegaz` CLI, and attaches everything to a draft GitHub release.
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+## Privacy & safety notes
+- Profiles marked **strict** can only use the providers you list; secrets (API keys, tokens) are redacted from prompts before they are sent.
+- CLI agents run with your local credentials, in the folder you choose. File writes and commands ask first; "Always allow" rules are scoped per profile (shell commands by their first two words, never for chained commands) and can be removed in Settings → Permissions.
+- Cowork sandboxes live in `~/.omegaz/cowork/sandboxes/` and are deleted when you finish a task.
+
+---
+
+<sub>Built with Rust, Tauri and React. omegaZ is an independent project and is not affiliated with the makers of the agent CLIs it can drive.</sub>
