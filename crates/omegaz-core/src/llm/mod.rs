@@ -10,6 +10,7 @@ pub mod models;
 pub mod ollama;
 pub mod openai;
 pub mod opencode;
+pub mod quota;
 
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;

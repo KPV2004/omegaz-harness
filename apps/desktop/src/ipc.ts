@@ -43,6 +43,7 @@ import type {
   ToolOutputDto,
   UsageDashboardDto,
   ProviderUsageDto,
+  ProviderQuota,
   PermissionAnswer,
   CoworkChangeset,
   CoworkActiveRun,
@@ -162,6 +163,11 @@ export async function listPermissionRules(profile: string): Promise<PermissionRu
 
 export async function removePermissionRule(profile: string, rule: PermissionRule): Promise<void> {
   return invoke<void>("remove_permission_rule", { profile, rule });
+}
+
+/** How much of each provider's plan is left (5-hour / weekly windows). */
+export async function getProviderQuotas(providers: string[]): Promise<ProviderQuota[]> {
+  return invoke<ProviderQuota[]>("get_provider_quotas", { providers });
 }
 
 /** Usage split by provider/model. `days` 0 = all time; `profile` null = every profile. */

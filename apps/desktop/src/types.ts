@@ -333,6 +333,26 @@ export interface DailyProviderUsage {
   total_cost_usd: number;
 }
 
+export interface QuotaBucket {
+  /** models that share this limit, e.g. "Gemini Models" */
+  group: string | null;
+  /** "5h" | "weekly" */
+  window: string;
+  /** 0 – 1 */
+  remaining_fraction: number;
+  /** unix seconds */
+  resets_at: number | null;
+}
+
+export interface ProviderQuota {
+  provider: string;
+  status: "ok" | "not_applicable" | "unavailable";
+  buckets: QuotaBucket[];
+  note: string | null;
+  /** unix seconds the reading was taken */
+  as_of: number | null;
+}
+
 export interface ProviderUsageDto {
   days: number;
   profile: string | null;
