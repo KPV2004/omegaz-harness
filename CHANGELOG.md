@@ -2,6 +2,12 @@
 
 All notable changes to omegaZ. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.4.2] - 2026-12-13
+
+### Changed
+- **Unified Provider Picker in Cowork**: replaced the native `<select>` dropdown in Cowork with the same themed `ProviderPicker` component used in Chat (icons, strict-privacy indicators, and full Local CLI + Ollama + Cloud API list).
+- **GUI Workspace Picker in Chat**: replaced the manual path input in Chat with the same native OS `Choose Folder…` dialog, shared `Recent folders` list, and `Clear workspace` action used in Cowork.
+
 ## [0.4.1] - 2026-12-13
 
 ### Added
