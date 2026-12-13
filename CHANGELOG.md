@@ -2,6 +2,17 @@
 
 All notable changes to omegaZ. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.4.1] - 2026-12-13
+
+### Added
+- **Live hot-reload for Mods and Themes**: a lightweight watcher monitors `~/.omegaz/mods` and `~/.omegaz/themes` (with a window-focus fallback) and applies theme edits, new mods, and custom mod UI panels immediately without restarting the app.
+
+### Changed
+- **Keyless web search for Deep Research**: replaced Tavily/Brave/Exa API-key search providers with keyless DuckDuckGo HTML search so Deep Research works out of the box with zero setup. Existing `config.toml` files remain compatible (`search_provider = "none"` still disables web search).
+
+### Fixed
+- **Cowork & Chat workspace safety**: reject `/` and other overly broad folders (top-level `/Users`, `$HOME`) in Cowork task creation, execution, and sandbox copying, stop auto-filling `/` when opened from Finder or the Dock, and scope Chat `@` file search to the active Chat workspace.
+
 ## [0.4.0] - 2026-12-13
 
 ### Added
