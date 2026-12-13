@@ -2,6 +2,7 @@ pub mod agent;
 pub mod coding;
 pub mod config;
 pub mod cowork;
+pub mod dev_tools;
 pub mod learning;
 pub mod llm;
 pub mod mods;

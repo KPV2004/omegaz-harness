@@ -9,6 +9,7 @@ use omegaz_core::config::{self, Config, PrivacyLevel, ProfileConfig, ProviderSet
 use omegaz_core::cowork::{
     self, CoworkAutonomy, CoworkStep, CoworkStore, CoworkTask, StepStatus, TaskStatus,
 };
+use omegaz_core::dev_tools;
 use omegaz_core::learning::{self, LearningProposal};
 use omegaz_core::llm::{self, LlmProvider, Message, Role, detect::DetectedCliProvider};
 use omegaz_core::mods::{self, ModToolSpec};
@@ -1178,7 +1179,7 @@ async fn prepare_ask_turn(
         .filter(|s| !s.is_empty())
         .map(ToString::to_string);
 
-    let (mut system_prompt, registry) = if let Some(name) = active_mod_name.as_deref() {
+    let (mut system_prompt, mut registry) = if let Some(name) = active_mod_name.as_deref() {
         let m =
             mods::load_active_mod(&home, Some(&active_name), name).map_err(|e| e.to_string())?;
         (
@@ -1258,6 +1259,7 @@ async fn prepare_ask_turn(
         } else {
             patch::workspace_prompt(dir)
         });
+        registry = with_workspace_context(registry, &mut system_prompt, &profile.provider, dir);
     }
 
     let session_id = req
@@ -1280,6 +1282,37 @@ async fn prepare_ask_turn(
         mod_name_for_tool: active_mod_name.unwrap_or_default(),
         session_id,
     })
+}
+
+/// Model APIs (no tools of their own) get the read-only built-in dev tools and the
+/// workspace's AGENTS.md. CLI agents read files and their context files themselves, so
+/// giving them these would only duplicate work and tokens.
+fn with_workspace_context(
+    registry: ToolRegistry,
+    system_prompt: &mut String,
+    provider: &str,
+    dir: &Path,
+) -> ToolRegistry {
+    if llm::provider_runs_own_tools(provider) {
+        return registry;
+    }
+    if let Some(agents_md) = dev_tools::load_agents_md(dir, dev_tools::AGENTS_MD_MAX_CHARS) {
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(&agents_md);
+    }
+    registry.with_builtin_dev_tools(dir)
+}
+
+/// Reading code takes a few tool calls; with built-in dev tools the turn gets more steps.
+fn agent_config_for(registry: &ToolRegistry) -> AgentConfig {
+    if registry.has_builtin_dev_tools() {
+        AgentConfig {
+            max_steps: 10,
+            ..AgentConfig::default()
+        }
+    } else {
+        AgentConfig::default()
+    }
 }
 
 fn finalize_ask_turn(
@@ -1368,7 +1401,7 @@ pub async fn ask_llm(req: AskRequestDto) -> Result<AskResponseDto, String> {
         &prepared.system_prompt,
         &mut prepared.messages,
         &prepared.registry,
-        &AgentConfig::default(),
+        &agent_config_for(&prepared.registry),
         |spec, call| {
             if pending_tool_call.is_none() {
                 pending_tool_call = Some(build_pending_tool_call(&mod_name_for_tool, spec, call));
@@ -1467,7 +1500,7 @@ pub async fn ask_llm_stream(
     let on_event_activity = on_event.clone();
 
     let turn = {
-        let agent_config = AgentConfig::default();
+        let agent_config = agent_config_for(&prepared.registry);
         let run_fut = agent::run_agent_turn_observed(
             prepared.provider.as_ref(),
             &prepared.system_prompt,
@@ -2766,6 +2799,11 @@ pub(crate) async fn execute_cowork_step(
         system.push_str("\n\n");
         system.push_str(&patch::workspace_prompt_with_permissions(dir));
     }
+    // model APIs read the sandbox (or workspace) through the built-in dev tools
+    let dev_registry = cwd_opt.map(|dir| {
+        with_workspace_context(ToolRegistry::default(), &mut system, &profile.provider, dir)
+    });
+    let dev_registry = dev_registry.filter(ToolRegistry::has_builtin_dev_tools);
     let started = Instant::now();
     let on_event_chunk = emit.clone();
     let mut on_chunk = move |chunk: &str| {
@@ -2801,18 +2839,63 @@ pub(crate) async fn execute_cowork_step(
         let _ = on_event_activity(event);
     };
 
-    let reply = match provider
-        .chat_stream_observed(
-            &system,
-            &[Message {
+    let step_result = match &dev_registry {
+        Some(registry) => {
+            let on_event_step = emit.clone();
+            let mut history = vec![Message {
                 role: Role::User,
                 content: step_prompt,
-            }],
-            &mut on_chunk,
-            &mut on_activity,
-        )
-        .await
-    {
+            }];
+            agent::run_agent_turn_observed(
+                provider.as_ref(),
+                &system,
+                &mut history,
+                registry,
+                &agent_config_for(registry),
+                // built-in dev tools are read-only and auto-approved; nothing else is registered
+                |_, _| false,
+                &mut on_chunk,
+                |step: &AgentStep| {
+                    let _ = on_event_step(CoworkStepEvent::Activity {
+                        kind: "toolStart".to_string(),
+                        tool: Some(step.tool_name.clone()),
+                        detail: Some(step.input.clone()).filter(|s| !s.is_empty()),
+                        summary: None,
+                        ok: None,
+                        error: None,
+                    });
+                    let _ = on_event_step(CoworkStepEvent::Activity {
+                        kind: "toolEnd".to_string(),
+                        tool: None,
+                        detail: None,
+                        summary: None,
+                        ok: Some(step.success),
+                        error: (!step.success).then(|| step.stderr.clone()),
+                    });
+                },
+                &mut on_activity,
+            )
+            .await
+            .map(|turn| llm::LlmResponse {
+                text: turn.final_text,
+                usage: turn.usage,
+            })
+        }
+        None => {
+            provider
+                .chat_stream_observed(
+                    &system,
+                    &[Message {
+                        role: Role::User,
+                        content: step_prompt,
+                    }],
+                    &mut on_chunk,
+                    &mut on_activity,
+                )
+                .await
+        }
+    };
+    let reply = match step_result {
         Ok(r) => r,
         Err(e) => {
             let msg = e.to_string();
@@ -3012,6 +3095,29 @@ mod tests {
             .expect("system time")
             .as_nanos();
         std::env::temp_dir().join(format!("omegaz_desktop_test_{label}_{nanos}"))
+    }
+
+    #[test]
+    fn workspace_context_goes_to_model_apis_only() {
+        let dir = unique_temp_dir("ws_context");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("AGENTS.md"), "Always run cargo test.").unwrap();
+
+        let mut prompt = String::from("base");
+        let registry =
+            with_workspace_context(ToolRegistry::default(), &mut prompt, "claude-code", &dir);
+        assert!(
+            !registry.has_builtin_dev_tools(),
+            "CLI agents bring their own tools"
+        );
+        assert_eq!(prompt, "base", "and read AGENTS.md themselves");
+
+        let registry = with_workspace_context(ToolRegistry::default(), &mut prompt, "ollama", &dir);
+        assert!(registry.has_builtin_dev_tools());
+        assert!(registry.find("read_file_range").is_some());
+        assert!(prompt.contains("Always run cargo test."));
+        assert_eq!(agent_config_for(&registry).max_steps, 10);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

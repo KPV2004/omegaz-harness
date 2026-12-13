@@ -238,6 +238,16 @@ pub fn create_provider_in_dir(
     }
 }
 
+/// CLI agents read files, run commands and load their own context files (CLAUDE.md,
+/// AGENTS.md…) inside their own turn. Model APIs don't: omegaZ gives those the built-in
+/// dev tools and the workspace's AGENTS.md instead.
+pub fn provider_runs_own_tools(provider: &str) -> bool {
+    matches!(
+        provider,
+        "claude-code" | "agy-cli" | "opencode" | "gemini-cli"
+    )
+}
+
 /// Factory สร้าง Provider ตามค่าใน ProfileConfig (คืนเป็น Box<dyn LlmProvider>)
 pub fn create_provider(profile: &ProfileConfig) -> Result<Box<dyn LlmProvider>> {
     create_provider_with_settings(profile, None)
