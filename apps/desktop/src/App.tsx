@@ -10,6 +10,7 @@ import { KnowledgeView } from "./components/KnowledgeView";
 import { QuickAskModal } from "./components/QuickAskModal";
 import { SettingsModal } from "./components/SettingsModal";
 import { SettingsView } from "./components/SettingsView";
+import { ConfirmHost } from "./components/ConfirmDialog";
 import { ResearchView } from "./components/ResearchView";
 import { Sidebar, type WorkspaceView } from "./components/Sidebar";
 import { UsagePanel } from "./components/UsagePanel";
@@ -1982,6 +1983,8 @@ export function App() {
           }}
         />
       </SettingsModal>
+      {/* "Are you sure?" dialogs (window.confirm doesn't show on macOS) */}
+      <ConfirmHost />
     </div>
   );
 }

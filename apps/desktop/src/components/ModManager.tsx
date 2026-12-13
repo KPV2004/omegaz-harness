@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { confirmDialog } from "./ConfirmDialog";
 import {
   formatIpcError,
   modLink,
@@ -132,10 +133,14 @@ export function ModManager({
             void run(m.id, () => modSetToolTrust(m.id, tool, trusted))
           }
           onToggleAsk={(tool, ask) => void run(m.id, () => modSetToolAsk(m.id, tool, ask))}
-          onUninstall={() => {
-            if (window.confirm(`Uninstall ${m.id}? Its files in the mod store will be deleted.`)) {
-              void run(m.id, () => modUninstall(m.id));
-            }
+          onUninstall={async () => {
+            const ok = await confirmDialog({
+              title: `Uninstall ${m.id}?`,
+              message: "Its files in the mod store will be deleted.",
+              confirmLabel: "Uninstall",
+              danger: true,
+            });
+            if (ok) void run(m.id, () => modUninstall(m.id));
           }}
           onUnlink={() => void run(m.id, () => modUnlink(m.id))}
           onUpdate={() => {

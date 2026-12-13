@@ -1,3 +1,4 @@
+import { confirmDialog } from "./ConfirmDialog";
 import {
   useCallback,
   useEffect,
@@ -576,11 +577,13 @@ export function KnowledgeView({
 
   const handleDeleteDoc = async (relPath: string, displayTitle: string) => {
     if (!profile) return;
-    if (
-      !window.confirm(`Delete "${displayTitle}" (${relPath}) from ${profile}'s knowledge?`)
-    ) {
-      return;
-    }
+    const ok = await confirmDialog({
+      title: `Delete "${displayTitle}"?`,
+      message: `${relPath} is removed from ${profile}'s knowledge folder and the search index.`,
+      confirmLabel: "Delete",
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await knowledgeDelete(profile, relPath);
       if (selectedPath === relPath) {

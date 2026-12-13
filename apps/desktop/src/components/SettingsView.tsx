@@ -1,4 +1,5 @@
 import { ProviderChips, ProviderSelect, Segmented, type ProviderOption } from "./SettingsControls";
+import { confirmDialog } from "./ConfirmDialog";
 import { PermissionRules } from "./PermissionRules";
 import {
   useCallback,
@@ -696,9 +697,13 @@ export function SettingsView({
     const targetId = sanitizeThemeId(themeDraft.id);
     if (!builtinIds.includes(targetId)) return;
     const name = themes.find((t) => t.id === targetId)?.name ?? targetId;
-    if (!window.confirm(`Reset "${name}" to the built-in version? Your edits to it will be lost.`)) {
-      return;
-    }
+    const ok = await confirmDialog({
+      title: `Reset "${name}"?`,
+      message: "It goes back to the built-in version. Your edits to it will be lost.",
+      confirmLabel: "Reset",
+      danger: true,
+    });
+    if (!ok) return;
     setIsDeletingTheme(true);
     setError(null);
     try {
@@ -792,15 +797,15 @@ export function SettingsView({
     setNewProfileName("");
   };
 
-  const deleteProfile = (name: string) => {
+  const deleteProfile = async (name: string) => {
     if (!draft || name === draft.default_profile || Object.keys(draft.profiles).length <= 1) return;
-    if (
-      !window.confirm(
-        `Remove profile "${name}"? Its chats, knowledge and permission rules stay on disk in ${homeDir}/profiles/${name} until you delete that folder. Takes effect when you save.`
-      )
-    ) {
-      return;
-    }
+    const ok = await confirmDialog({
+      title: `Remove profile "${name}"?`,
+      message: `Its chats, knowledge and permission rules stay on disk in ${homeDir}/profiles/${name} until you delete that folder. Takes effect when you save.`,
+      confirmLabel: "Remove",
+      danger: true,
+    });
+    if (!ok) return;
     setDraft((prev) => {
       if (!prev) return prev;
       const profiles = { ...prev.profiles };

@@ -12724,3 +12724,14 @@ button.kb-chip-project:hover {
   border-bottom: 1px solid var(--border-subtle);
 }
 .cwc-hunk-title { display: inline-flex; gap: 6px; margin-right: auto; font-size: 12px; color: var(--text-secondary); }
+
+/* in-app confirm dialog: above every other modal (it can open from Settings) */
+.confirm-backdrop { z-index: 2000; } /* above popovers (1200–1300): Full is confirmed from one */
+.confirm-dialog {
+  width: min(420px, calc(100vw - 32px));
+  padding: 20px 20px 16px;
+}
+.confirm-title { margin: 0 0 8px; font-size: 15px; font-weight: 600; color: var(--text-primary); }
+.confirm-message { margin: 0 0 16px; font-size: 13px; line-height: 1.5; color: var(--text-secondary); overflow-wrap: anywhere; }
+.confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.confirm-dialog:focus { outline: none; }
