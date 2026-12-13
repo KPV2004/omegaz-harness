@@ -12323,3 +12323,51 @@ button.kb-chip-project:hover {
 @media (max-width: 640px) {
   .managed-note { margin-left: 0; }
 }
+
+/* ---------- Cowork verification gate ---------- */
+.cw-verify {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-default);
+  background: var(--glass-surface);
+  font-size: 12.5px;
+}
+.cw-verify.is-passed { border-color: var(--status-ok-border); }
+.cw-verify.is-failed { border-color: var(--status-err-border); }
+.cw-verify.is-fixing,
+.cw-verify.is-skipped { border-color: var(--status-warn-border); }
+.cw-verify-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cw-verify-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.cw-verify-status { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--text-primary); }
+.cw-verify.is-passed .cw-verify-status { color: var(--status-ok-text); }
+.cw-verify.is-failed .cw-verify-status { color: var(--status-err-text); }
+.cw-verify.is-fixing .cw-verify-status,
+.cw-verify.is-skipped .cw-verify-status { color: var(--status-warn-text); }
+.cw-verify-meta { margin-left: auto; font-size: 11.5px; color: var(--text-muted); }
+.cw-verify-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.cw-verify-cmd { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cw-verify-cmd code { font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; }
+.cw-verify-row.is-ok .icon { color: var(--status-ok); }
+.cw-verify-row.is-bad .icon { color: var(--status-err); }
+.cw-verify-output { margin: 6px 0 0 20px; }
+.cw-verify-output > summary { cursor: pointer; font-size: 11.5px; color: var(--text-secondary); }
+.cw-verify-output pre {
+  margin: 6px 0 0;
+  max-height: 260px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+.cw-verify-note { margin: 8px 0 0; font-size: 12px; color: var(--text-secondary); }

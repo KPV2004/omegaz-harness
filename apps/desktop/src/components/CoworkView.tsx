@@ -34,6 +34,7 @@ import { CoworkChanges } from "./CoworkChanges";
 import { PermissionCard } from "./PermissionCard";
 import { ActivityLog } from "./ThinkingIndicator";
 import { MarkdownRenderer } from "./MarkdownRenderer";
+import { CoworkVerification } from "./CoworkVerification";
 import { ModelPicker } from "./ModelPicker";
 import { ProviderIcon } from "./ProviderPicker";
 import { useFloatingMenu } from "./useFloatingMenu";
@@ -1581,6 +1582,10 @@ export function CoworkView({
             {/* WORK TIMELINE */}
             {isWorkPhase && (
               <section className="cw-work">
+                {activeTask.verification &&
+                  ["running", "fixing"].includes(activeTask.verification.status) && (
+                    <CoworkVerification state={activeTask.verification} />
+                  )}
                 <ol className="cw-timeline" aria-label="Execution steps">
                   {activeTask.plan.map((step, idx) => {
                     const isRunningThis =
@@ -1724,6 +1729,9 @@ export function CoworkView({
             {/* REVIEW & DONE */}
             {isReviewOrDone && (
               <section className="cw-review">
+                {activeTask.verification && (
+                  <CoworkVerification state={activeTask.verification} />
+                )}
                 {activeTask.summary && activeTask.summary.trim().length > 0 && (
                   <div className="cw-result">
                     <div className="cw-result-label">Result</div>

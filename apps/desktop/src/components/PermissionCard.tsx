@@ -7,6 +7,8 @@ const PROVIDER_LABEL: Record<string, string> = {
   "agy-cli": "Antigravity",
   "gemini-cli": "Gemini CLI",
   opencode: "OpenCode",
+  // the Cowork verification gate asking to run the project's checks
+  omegaz: "omegaZ",
 };
 
 /** What the tool is about to do, in words */

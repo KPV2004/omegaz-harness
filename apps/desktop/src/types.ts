@@ -749,6 +749,28 @@ export interface CoworkStep {
   actions: string[];
   started_at: number | null;
   finished_at: number | null;
+  /** extra instructions for this step, e.g. a verification fix's error summary */
+  detail?: string | null;
+}
+
+export interface VerifyResult {
+  command: string;
+  success: boolean;
+  exit_code: number | null;
+  timed_out: boolean;
+  duration_ms: number;
+  output_tail: string;
+}
+
+/** The Cowork verification gate's latest result */
+export interface VerificationState {
+  status: "running" | "passed" | "failed" | "fixing" | "skipped";
+  /** "file" = .omegaz/verify.toml, "detected" = from Cargo.toml / package.json */
+  source: "file" | "detected";
+  runs: number;
+  max_fix_attempts: number;
+  results: VerifyResult[];
+  note?: string | null;
 }
 
 export interface CoworkTask {
@@ -770,6 +792,7 @@ export interface CoworkTask {
   /** the private copy the agent works in, once the first step ran */
   sandbox?: SandboxInfo | null;
   review_log?: ReviewEntry[];
+  verification?: VerificationState | null;
   created_at: number;
   updated_at: number;
 }

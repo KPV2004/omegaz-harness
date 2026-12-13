@@ -2375,6 +2375,7 @@ fn build_cowork_steps(titles: Vec<String>) -> Vec<CoworkStep> {
             actions: Vec::new(),
             started_at: None,
             finished_at: None,
+            detail: None,
         })
         .collect()
 }
@@ -2634,6 +2635,7 @@ pub async fn create_cowork_task(req: CreateCoworkTaskDto) -> Result<CoworkTask, 
         sandbox_disabled: req.sandbox == Some(false),
         sandbox: None,
         review_log: Vec::new(),
+        verification: None,
         created_at: now,
         updated_at: now,
     };
@@ -2856,7 +2858,7 @@ pub(crate) async fn execute_cowork_step(
                 |_, _| false,
                 &mut on_chunk,
                 |step: &AgentStep| {
-                    let _ = on_event_step(CoworkStepEvent::Activity {
+                    on_event_step(CoworkStepEvent::Activity {
                         kind: "toolStart".to_string(),
                         tool: Some(step.tool_name.clone()),
                         detail: Some(step.input.clone()).filter(|s| !s.is_empty()),
@@ -2864,7 +2866,7 @@ pub(crate) async fn execute_cowork_step(
                         ok: None,
                         error: None,
                     });
-                    let _ = on_event_step(CoworkStepEvent::Activity {
+                    on_event_step(CoworkStepEvent::Activity {
                         kind: "toolEnd".to_string(),
                         tool: None,
                         detail: None,
@@ -2939,7 +2941,40 @@ pub(crate) async fn execute_cowork_step(
         .plan
         .iter()
         .all(|s| matches!(s.status, StepStatus::Done | StepStatus::Skipped));
-    if all_done {
+    let fix_step_added = all_done
+        && task.status != TaskStatus::Paused
+        && run_verification_gate(
+            &home,
+            &mut task,
+            sandbox_dir.as_deref(),
+            &real_workspace,
+            crate::permissions::permission_handler(
+                broker.clone(),
+                active_name.clone(),
+                VERIFY_PROVIDER.to_string(),
+                {
+                    let emit_channel = emit.clone();
+                    std::sync::Arc::new(move |ev| {
+                        emit_channel(CoworkStepEvent::from(ev));
+                    })
+                },
+                None,
+            ),
+            &emit,
+        )
+        .await;
+
+    if fix_step_added {
+        // the runner picks the new fix step up like any pending step
+        if task.autonomy == CoworkAutonomy::AskEveryStep {
+            if let Some(fix) = task.plan.last_mut() {
+                fix.status = StepStatus::NeedsApproval;
+            }
+            task.status = TaskStatus::NeedsApproval;
+        } else {
+            task.status = TaskStatus::Running;
+        }
+    } else if all_done {
         task.status = TaskStatus::Review;
         task.summary = Some(build_cowork_combined_summary(&task));
     } else if task.autonomy == CoworkAutonomy::AskEveryStep {
@@ -2962,6 +2997,133 @@ pub(crate) async fn execute_cowork_step(
 
     let _ = emit(CoworkStepEvent::Done(task.clone()));
     Ok(task)
+}
+
+/// Who asks for verification commands (the permission card's label).
+const VERIFY_PROVIDER: &str = "omegaz";
+
+/// The Cowork verification gate, run when the last step is done. Returns `true` when it
+/// appended a fix step (checks failed and fix attempts are left); otherwise the task goes
+/// to review, with `task.verification` saying passed / failed / skipped.
+///
+/// - Only with a sandbox that has changes: there is nothing to verify otherwise.
+/// - The checks come from the *real* workspace's `.omegaz/verify.toml` (or are detected),
+///   never the sandbox copy, so the agent can't weaken them by editing that file.
+/// - Each command asks first, through the same Allow / Deny prompt (and saved "Always
+///   allow" rules) as the agent's own commands: it runs code the agent just wrote.
+async fn run_verification_gate(
+    home: &Path,
+    task: &mut CoworkTask,
+    sandbox_dir: Option<&Path>,
+    real_workspace: &Path,
+    ask: llm::PermissionHandler,
+    emit: &CoworkEmit,
+) -> bool {
+    use omegaz_core::cowork::verify::{self, VerificationState, VerificationStatus};
+
+    let Some(dir) = sandbox_dir else {
+        return false;
+    };
+    let Some((cfg, source)) = verify::load_verify_config(real_workspace) else {
+        return false;
+    };
+    let sandbox = crate::cowork_review::sandbox_for(home, &task.id);
+    let has_changes = tauri::async_runtime::spawn_blocking(move || sandbox.changes())
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .is_some_and(|changes| !changes.is_empty());
+    if !has_changes {
+        return false;
+    }
+
+    let previous_runs = match &task.verification {
+        Some(v) if v.status == VerificationStatus::Fixing => v.runs,
+        _ => 0,
+    };
+    let mut state = VerificationState {
+        status: VerificationStatus::Running,
+        source,
+        runs: previous_runs + 1,
+        max_fix_attempts: cfg.max_fix_attempts,
+        results: Vec::new(),
+        note: None,
+    };
+    // a fresh store per save: a SQLite connection can't be held across `.await`
+    let save = |task: &mut CoworkTask, state: &VerificationState| {
+        task.verification = Some(state.clone());
+        task.updated_at = now_unix_secs();
+        if let Ok(store) = open_cowork_store(home) {
+            let _ = store.upsert_task(task);
+        }
+        emit(CoworkStepEvent::StepUpdated(task.clone()));
+    };
+    save(task, &state);
+
+    for (i, command) in cfg.commands.iter().enumerate() {
+        let decision = ask(omegaz_core::llm::PermissionRequest {
+            id: format!("verify-{}-{}-{i}", task.id, state.runs),
+            tool: "Bash".to_string(),
+            input: serde_json::json!({ "command": command }),
+            detail: Some(command.clone()),
+            description: Some("Verify the changes in the sandbox".to_string()),
+        })
+        .await;
+        if let llm::PermissionDecision::Deny(_) = decision {
+            state.status = VerificationStatus::Skipped;
+            state.note = Some(format!(
+                "You declined `{command}`, so the changes were not verified."
+            ));
+            save(task, &state);
+            return false;
+        }
+        let result = verify::run_verify_command(command, dir, cfg.timeout_secs).await;
+        let failed = !result.success;
+        state.results.push(result);
+        save(task, &state);
+        if failed {
+            break; // later checks usually fail for the same reason
+        }
+    }
+
+    if state.results.iter().all(|r| r.success) {
+        state.status = VerificationStatus::Passed;
+        save(task, &state);
+        return false;
+    }
+
+    let fix_attempts_used = state.runs - 1;
+    if fix_attempts_used >= cfg.max_fix_attempts {
+        state.status = VerificationStatus::Failed;
+        state.note = Some(if cfg.max_fix_attempts == 0 {
+            "The checks failed. Review the changes with that in mind.".to_string()
+        } else {
+            format!(
+                "The checks still fail after {} fix attempt(s). Review the changes with that in mind.",
+                cfg.max_fix_attempts
+            )
+        });
+        save(task, &state);
+        return false;
+    }
+
+    let attempt = fix_attempts_used + 1;
+    task.plan.push(CoworkStep {
+        id: format!("step-{}", task.plan.len() + 1),
+        title: format!(
+            "Fix the verification failures (attempt {attempt} of {})",
+            cfg.max_fix_attempts
+        ),
+        status: StepStatus::Pending,
+        output: String::new(),
+        actions: Vec::new(),
+        started_at: None,
+        finished_at: None,
+        detail: Some(verify::failure_summary(&state.results)),
+    });
+    state.status = VerificationStatus::Fixing;
+    save(task, &state);
+    true
 }
 
 #[tauri::command]
@@ -3773,6 +3935,108 @@ require_approval = true
         );
     }
 
+    /// A home with a real workspace and a sandbox copy that has one changed file,
+    /// plus a task pointing at it.
+    fn gate_fixture(tag: &str, verify_toml: &str) -> (PathBuf, PathBuf, PathBuf, CoworkTask) {
+        let home = unique_temp_dir(&format!("gate_home_{tag}"));
+        let ws = unique_temp_dir(&format!("gate_ws_{tag}"));
+        std::fs::create_dir_all(ws.join(".omegaz")).unwrap();
+        std::fs::write(ws.join("main.txt"), "v1\n").unwrap();
+        std::fs::write(ws.join(".omegaz/verify.toml"), verify_toml).unwrap();
+        let mut task = seed_cowork_task(&home, &format!("cowork-gate-{tag}"), "personal");
+        task.workspace = ws.display().to_string();
+        let sandbox = crate::cowork_review::sandbox_for(&home, &task.id);
+        task.sandbox = Some(sandbox.create(&ws).unwrap());
+        let work = sandbox.work_dir();
+        std::fs::write(work.join("main.txt"), "v2 from the agent\n").unwrap();
+        (home, ws, work, task)
+    }
+
+    fn answer(allow: bool) -> llm::PermissionHandler {
+        std::sync::Arc::new(move |_req| {
+            Box::pin(async move {
+                if allow {
+                    llm::PermissionDecision::Allow
+                } else {
+                    llm::PermissionDecision::Deny("no".into())
+                }
+            })
+        })
+    }
+
+    fn quiet() -> CoworkEmit {
+        std::sync::Arc::new(|_| {})
+    }
+
+    #[tokio::test]
+    async fn verification_gate_passes_fails_into_a_fix_step_and_respects_denial() {
+        use omegaz_core::cowork::verify::VerificationStatus;
+
+        // passing checks: straight to review
+        let (home, ws, work, mut task) =
+            gate_fixture("pass", "commands = [\"test -f main.txt\"]\n");
+        let fix =
+            run_verification_gate(&home, &mut task, Some(&work), &ws, answer(true), &quiet()).await;
+        assert!(!fix);
+        let v = task.verification.clone().unwrap();
+        assert_eq!(v.status, VerificationStatus::Passed);
+        assert_eq!(v.runs, 1);
+
+        // failing checks: a fix step with the error summary, then out of attempts
+        let (home, ws, work, mut task) = gate_fixture(
+            "fail",
+            "commands = [\"echo broken-build >&2; exit 2\"]\nmax_fix_attempts = 1\n",
+        );
+        let steps_before = task.plan.len();
+        let fix =
+            run_verification_gate(&home, &mut task, Some(&work), &ws, answer(true), &quiet()).await;
+        assert!(fix, "a fix step is added");
+        assert_eq!(task.plan.len(), steps_before + 1);
+        let fix_step = task.plan.last().unwrap();
+        assert!(fix_step.title.contains("attempt 1 of 1"));
+        assert!(fix_step.detail.as_deref().unwrap().contains("broken-build"));
+        assert_eq!(
+            task.verification.as_ref().unwrap().status,
+            VerificationStatus::Fixing
+        );
+        // the fix step's prompt carries the error summary
+        assert!(cowork::build_step_prompt(&task, task.plan.len() - 1).contains("broken-build"));
+
+        let fix =
+            run_verification_gate(&home, &mut task, Some(&work), &ws, answer(true), &quiet()).await;
+        assert!(!fix, "no attempts left");
+        let v = task.verification.clone().unwrap();
+        assert_eq!(v.status, VerificationStatus::Failed);
+        assert_eq!(v.runs, 2);
+
+        // the user declines the command: skipped, nothing ran
+        let (home, ws, work, mut task) = gate_fixture("deny", "commands = [\"touch ran.txt\"]\n");
+        let fix =
+            run_verification_gate(&home, &mut task, Some(&work), &ws, answer(false), &quiet())
+                .await;
+        assert!(!fix);
+        assert_eq!(
+            task.verification.as_ref().unwrap().status,
+            VerificationStatus::Skipped
+        );
+        assert!(!work.join("ran.txt").exists());
+
+        // the agent editing the sandbox's verify.toml changes nothing: the real one is used
+        let (home, ws, work, mut task) =
+            gate_fixture("tamper", "commands = [\"exit 1\"]\nmax_fix_attempts = 0\n");
+        std::fs::write(work.join(".omegaz/verify.toml"), "commands = [\"true\"]\n").unwrap();
+        run_verification_gate(&home, &mut task, Some(&work), &ws, answer(true), &quiet()).await;
+        assert_eq!(
+            task.verification.as_ref().unwrap().status,
+            VerificationStatus::Failed
+        );
+
+        // no sandbox: nothing to verify
+        let (home, ws, _work, mut task) = gate_fixture("nosandbox", "commands = [\"exit 1\"]\n");
+        assert!(!run_verification_gate(&home, &mut task, None, &ws, answer(true), &quiet()).await);
+        assert!(task.verification.is_none());
+    }
+
     fn seed_cowork_task(dir: &Path, id: &str, profile: &str) -> CoworkTask {
         let now = now_unix_secs();
         let task = CoworkTask {
@@ -3795,6 +4059,7 @@ require_approval = true
             sandbox_disabled: false,
             sandbox: None,
             review_log: Vec::new(),
+            verification: None,
             created_at: now,
             updated_at: now,
         };
