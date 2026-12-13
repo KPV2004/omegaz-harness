@@ -200,7 +200,8 @@ function formatStepDuration(ms: number): string {
 function getTimelineStatusClass(step: AgentStep): string {
   const status = step.status.toLowerCase();
   if (status === "ok" || (status === "" && step.success)) return "is-ok";
-  if (status === "denied" || status === "unknown") return "is-denied";
+  // "repeated": blocked by the agent loop guard (same tool + input too many times)
+  if (status === "denied" || status === "unknown" || status === "repeated") return "is-denied";
   return "is-error";
 }
 
