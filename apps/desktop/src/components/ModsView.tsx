@@ -12,6 +12,8 @@ const TABS: ModsTab[] = ["installed", "browse"];
 
 interface ModsViewProps {
   mods: ModSummaryDto[];
+  /** incremented whenever mods change on disk or via hot-reload */
+  modsRevision?: number;
   /** the mod active in Chat (by name) */
   selectedMod: string | null;
   isTauri: boolean;
@@ -21,7 +23,7 @@ interface ModsViewProps {
   onModsChanged: () => void;
 }
 
-export function ModsView({ mods, selectedMod, isTauri, onUseInChat, onModsChanged }: ModsViewProps) {
+export function ModsView({ mods, modsRevision, selectedMod, isTauri, onUseInChat, onModsChanged }: ModsViewProps) {
   const [tab, setTab] = useState<ModsTab>("installed");
   const [managed, setManaged] = useState<ManagedModsDto | null>(null);
   const [managedError, setManagedError] = useState<string | null>(null);
@@ -41,6 +43,16 @@ export function ModsView({ mods, selectedMod, isTauri, onUseInChat, onModsChange
   useEffect(() => {
     void reloadManaged();
   }, [reloadManaged]);
+
+  const prevModsRevisionRef = useRef(modsRevision);
+  useEffect(() => {
+    if (modsRevision === undefined || modsRevision === prevModsRevisionRef.current) {
+      return;
+    }
+    prevModsRevisionRef.current = modsRevision;
+    void reloadManaged();
+    setInstalledVersion((v) => v + 1);
+  }, [modsRevision, reloadManaged]);
 
   const handleChanged = useCallback(() => {
     void reloadManaged();
