@@ -1872,6 +1872,7 @@ export function App() {
             activeProfile={activeProfile}
             workspace={workspace}
             providers={providers}
+            apiProviders={apiProviders}
             isTauri={isTauri}
             tasks={coworkTasks}
             activeTaskId={activeCoworkTaskId}
