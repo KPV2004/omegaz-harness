@@ -316,7 +316,12 @@ pub(crate) mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("omegaz-{tag}-{}-{nanos}", std::process::id()));
+        // a counter too: macOS clocks have microsecond precision, so tests running in
+        // parallel could get the same name and share (and break) one folder
+        static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("omegaz-{tag}-{}-{nanos}-{seq}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         dir
     }
