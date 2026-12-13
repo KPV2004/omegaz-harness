@@ -359,6 +359,9 @@ pub struct CreateCoworkTaskDto {
     pub effort: Option<String>,
     #[serde(default)]
     pub autonomy: Option<CoworkAutonomy>,
+    /// read_only | ask | half (default) | full
+    #[serde(default)]
+    pub permission_level: Option<omegaz_core::cowork::PermissionLevel>,
     /// false = work directly in the workspace (default: sandbox copy)
     #[serde(default)]
     pub sandbox: Option<bool>,
@@ -1473,7 +1476,7 @@ pub async fn ask_llm_stream(
         std::sync::Arc::new(move |ev| {
             let _ = emit_channel.send(ChatStreamEvent::from(ev));
         }),
-        None,
+        crate::permissions::PermissionPolicy::standard(),
     );
     let mut prepared = match prepare_ask_turn(&home, req, Some(permission)).await {
         Ok(p) => p,
@@ -2654,6 +2657,7 @@ pub async fn create_cowork_task(req: CreateCoworkTaskDto) -> Result<CoworkTask, 
         provider: profile.provider,
         model: profile.model,
         autonomy: req.autonomy.unwrap_or(CoworkAutonomy::Sandbox),
+        permission_level: req.permission_level.unwrap_or_default(),
         status: TaskStatus::AwaitingPlanApproval,
         plan: build_cowork_steps(step_titles),
         steering: Vec::new(),
@@ -2663,6 +2667,7 @@ pub async fn create_cowork_task(req: CreateCoworkTaskDto) -> Result<CoworkTask, 
         sandbox: None,
         review_log: Vec::new(),
         verification: None,
+        user_edited: Vec::new(),
         created_at: now,
         updated_at: now,
     };
@@ -2790,8 +2795,9 @@ pub(crate) async fn execute_cowork_step(
         std::sync::Arc::new(move |ev| {
             let _ = emit_channel(CoworkStepEvent::from(ev));
         }),
-        // file edits inside the sandbox are safe: they're reviewed before reaching the workspace
-        sandbox_dir.clone(),
+        // the task's permission level; edits inside the sandbox are reviewed before they
+        // reach the workspace, and Full needs a sandbox
+        crate::permissions::PermissionPolicy::cowork(task.permission_level, sandbox_dir.clone()),
     ));
 
     let started_secs = now_unix_secs();
@@ -2972,6 +2978,7 @@ pub(crate) async fn execute_cowork_step(
         .plan
         .iter()
         .all(|s| matches!(s.status, StepStatus::Done | StepStatus::Skipped));
+    let task_level = task.permission_level;
     let fix_step_added = all_done
         && task.status != TaskStatus::Paused
         && run_verification_gate(
@@ -2989,7 +2996,8 @@ pub(crate) async fn execute_cowork_step(
                         emit_channel(CoworkStepEvent::from(ev));
                     })
                 },
-                None,
+                // same level as the agent's own commands
+                crate::permissions::PermissionPolicy::cowork(task_level, sandbox_dir.clone()),
             ),
             &emit,
         )
@@ -4080,6 +4088,7 @@ require_approval = true
             provider: "agy-cli".to_string(),
             model: "auto".to_string(),
             autonomy: CoworkAutonomy::Sandbox,
+            permission_level: Default::default(),
             status: TaskStatus::AwaitingPlanApproval,
             plan: build_cowork_steps(vec![
                 "Audit existing queries".to_string(),
@@ -4092,6 +4101,7 @@ require_approval = true
             sandbox: None,
             review_log: Vec::new(),
             verification: None,
+            user_edited: Vec::new(),
             created_at: now,
             updated_at: now,
         };

@@ -728,6 +728,9 @@ export interface WikiAskContext {
 
 export type CoworkAutonomy = "ask_every_step" | "sandbox" | "trusted";
 
+/** What a Cowork agent may do without asking (crates/omegaz-core/src/cowork.rs) */
+export type PermissionLevel = "read_only" | "ask" | "half" | "full";
+
 export type TaskStatus =
   | "planning"
   | "awaiting_plan_approval"
@@ -788,6 +791,8 @@ export interface CoworkTask {
   model: string;
   effort?: string | null;
   autonomy: CoworkAutonomy;
+  /** absent on tasks from before permission levels: "half" */
+  permission_level?: PermissionLevel;
   status: TaskStatus;
   plan: CoworkStep[];
   steering: string[];
@@ -798,6 +803,8 @@ export interface CoworkTask {
   sandbox?: SandboxInfo | null;
   review_log?: ReviewEntry[];
   verification?: VerificationState | null;
+  /** sandbox files the user changed in the Files tab */
+  user_edited?: string[];
   created_at: number;
   updated_at: number;
 }
@@ -813,7 +820,7 @@ export interface SandboxInfo {
 
 export interface ReviewEntry {
   path: string;
-  action: "accepted" | "overwritten" | "rejected";
+  action: "accepted" | "overwritten" | "rejected" | "partially_accepted";
   at: number;
 }
 
@@ -846,6 +853,8 @@ export interface CreateCoworkTaskDto {
   model?: string | null;
   effort?: string | null;
   autonomy?: CoworkAutonomy;
+  /** default "half" */
+  permission_level?: PermissionLevel;
   /** false = edit the workspace directly; default true (sandbox copy) */
   sandbox?: boolean;
 }
@@ -953,4 +962,52 @@ export interface DeepResearchResult {
 export interface ResearchStatus {
   searchProvider: string | null;
   problem: string | null;
+}
+
+// ---------- Cowork Files tab (src-tauri/src/cowork_files.rs) ----------
+
+export interface DirEntry {
+  name: string;
+  /** relative to the task folder, "/"-separated */
+  path: string;
+  is_dir: boolean;
+  size: number;
+}
+
+export interface FolderListing {
+  /** "sandbox" = the task's copy (editable); "workspace" = the real project, read-only */
+  root: "sandbox" | "workspace";
+  editable: boolean;
+  entries: DirEntry[];
+}
+
+export interface FileContent {
+  path: string;
+  /** null for binary or too-large files */
+  content: string | null;
+  binary: boolean;
+  too_large: boolean;
+  size: number;
+  version: string;
+}
+
+export interface FileVersions {
+  original: string | null;
+  current: string | null;
+  binary: boolean;
+}
+
+export interface SavedFile {
+  version: string;
+  task: CoworkTask;
+}
+
+/** One @@ hunk of a sandbox file's diff (apply part of a file) */
+export interface DiffHunk {
+  index: number;
+  header: string;
+  /** the hunk with its header, as a patch */
+  text: string;
+  added: number;
+  removed: number;
 }

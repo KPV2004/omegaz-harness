@@ -77,6 +77,48 @@ pub struct FileChange {
     pub truncated: bool,
 }
 
+/// One `@@` hunk of a file's diff.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffHunk {
+    pub index: usize,
+    /// the `@@ -a,b +c,d @@ …` line
+    pub header: String,
+    /// the hunk including its header, as it goes into a patch
+    pub text: String,
+    pub added: u32,
+    pub removed: u32,
+}
+
+/// A single-file unified diff split into its header (`diff --git`, `---`, `+++`…) and
+/// its hunks.
+fn split_patch(patch: &str) -> (String, Vec<DiffHunk>) {
+    let mut header = String::new();
+    let mut hunks: Vec<DiffHunk> = Vec::new();
+    for line in patch.split_inclusive('\n') {
+        if line.starts_with("@@") {
+            hunks.push(DiffHunk {
+                index: hunks.len(),
+                header: line.trim_end().to_string(),
+                text: String::new(),
+                added: 0,
+                removed: 0,
+            });
+        }
+        match hunks.last_mut() {
+            None => header.push_str(line),
+            Some(h) => {
+                if line.starts_with('+') {
+                    h.added += 1;
+                } else if line.starts_with('-') {
+                    h.removed += 1;
+                }
+                h.text.push_str(line);
+            }
+        }
+    }
+    (header, hunks)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "result", rename_all = "snake_case")]
 pub enum AcceptOutcome {
@@ -354,6 +396,108 @@ impl Sandbox {
         Ok(())
     }
 
+    /// The hunks of one changed file's diff, for applying part of it. Binary files have
+    /// none (they can only be applied whole).
+    pub fn file_hunks(&self, path: &str) -> Result<Vec<DiffHunk>> {
+        let change = self.ensure_changed(path)?;
+        if change.binary {
+            return Ok(Vec::new());
+        }
+        let patch = String::from_utf8_lossy(&self.file_patch(path)?).into_owned();
+        Ok(split_patch(&patch).1)
+    }
+
+    /// Apply only some hunks of a file to `workspace` (indices from [`Self::file_hunks`]).
+    /// The applied hunks are folded into the baseline, so Review keeps showing the rest.
+    /// All hunks selected = [`Self::accept_file`].
+    ///
+    /// Nothing is half-done: the new baseline is prepared first, then the workspace is
+    /// patched, and only then does the baseline move.
+    pub fn accept_hunks(
+        &self,
+        workspace: &Path,
+        path: &str,
+        indices: &[usize],
+    ) -> Result<AcceptOutcome> {
+        let change = self.ensure_changed(path)?;
+        if change.binary {
+            bail!("{path} is binary: it can only be applied whole");
+        }
+        let patch = String::from_utf8_lossy(&self.file_patch(path)?).into_owned();
+        let (header, hunks) = split_patch(&patch);
+        let mut wanted: Vec<usize> = indices.to_vec();
+        wanted.sort_unstable();
+        wanted.dedup();
+        if wanted.is_empty() || wanted.iter().any(|i| *i >= hunks.len()) {
+            bail!(
+                "pick hunks between 0 and {} for {path}",
+                hunks.len().saturating_sub(1)
+            );
+        }
+        if wanted.len() == hunks.len() {
+            return self.accept_file(workspace, path, false);
+        }
+        let mut partial = header;
+        for i in &wanted {
+            partial.push_str(&hunks[*i].text);
+        }
+
+        let check = git_apply(workspace, partial.as_bytes(), true)?;
+        if !check.status.success() {
+            return Ok(AcceptOutcome::Conflict {
+                message: String::from_utf8_lossy(&check.stderr).trim().to_string(),
+            });
+        }
+
+        // the new baseline: HEAD + these hunks, built in a throwaway index
+        let index = self.git_dir().join("omegaz-partial-index");
+        let _ = fs::remove_file(&index);
+        let commit = (|| -> Result<String> {
+            self.git_with_index(&index, &["read-tree", "HEAD"], None)?;
+            self.git_with_index(
+                &index,
+                &["apply", "--cached", "-"],
+                Some(partial.as_bytes()),
+            )?;
+            let tree = self.git_with_index(&index, &["write-tree"], None)?;
+            let tree = String::from_utf8_lossy(&tree.stdout).trim().to_string();
+            let message = format!("accept part of {path}");
+            let commit = self.git_with_index(
+                &index,
+                &["commit-tree", &tree, "-p", "HEAD", "-m", &message],
+                None,
+            )?;
+            Ok(String::from_utf8_lossy(&commit.stdout).trim().to_string())
+        })();
+        let _ = fs::remove_file(&index);
+        let commit = commit?;
+
+        let applied = git_apply(workspace, partial.as_bytes(), false)?;
+        if !applied.status.success() {
+            bail!(
+                "git apply ล้มเหลว: {}",
+                String::from_utf8_lossy(&applied.stderr).trim()
+            );
+        }
+        self.git(&["update-ref", "HEAD", &commit])?;
+        Ok(AcceptOutcome::Applied)
+    }
+
+    /// A file as it was when the sandbox was created (the baseline commit), or `None`
+    /// when it didn't exist then. For the Files tab's diff view.
+    pub fn baseline_file(&self, rel: &str) -> Result<Option<Vec<u8>>> {
+        let rel = crate::dev_tools::safe_relative(&self.work_dir(), rel)?;
+        let spec = format!(
+            "HEAD:{}",
+            rel.components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/")
+        );
+        // `git show` fails for a path the baseline doesn't have: a file added since
+        Ok(self.git(&["show", &spec]).ok().map(|out| out.stdout))
+    }
+
     pub fn remove(&self) -> Result<()> {
         if self.root.exists() {
             fs::remove_dir_all(&self.root)
@@ -385,6 +529,25 @@ impl Sandbox {
         let refs: Vec<&str> = full.iter().map(String::as_str).collect();
         run_git(Some(&work), &refs, None)
     }
+
+    /// `git` on the sandbox repo with stdin and a separate index file.
+    fn git_with_index(&self, index: &Path, args: &[&str], stdin: Option<&[u8]>) -> Result<Output> {
+        let git_dir = self.git_dir();
+        let work = self.work_dir();
+        let mut full: Vec<String> = vec![
+            format!("--git-dir={}", git_dir.display()),
+            format!("--work-tree={}", work.display()),
+            "-c".into(),
+            "core.quotepath=off".into(),
+            "-c".into(),
+            "user.name=omegaZ".into(),
+            "-c".into(),
+            "user.email=omegaz@localhost".into(),
+        ];
+        full.extend(args.iter().map(|s| s.to_string()));
+        let refs: Vec<&str> = full.iter().map(String::as_str).collect();
+        run_git_env(Some(&work), &refs, stdin, &[("GIT_INDEX_FILE", index)])
+    }
 }
 
 fn now_secs() -> i64 {
@@ -406,9 +569,19 @@ fn validate_rel_path(path: &str) -> Result<()> {
 }
 
 fn run_git(cwd: Option<&Path>, args: &[&str], stdin: Option<&[u8]>) -> Result<Output> {
+    run_git_env(cwd, args, stdin, &[])
+}
+
+fn run_git_env(
+    cwd: Option<&Path>,
+    args: &[&str],
+    stdin: Option<&[u8]>,
+    envs: &[(&str, &Path)],
+) -> Result<Output> {
     let mut cmd = Command::new("git");
     cmd.args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
+        .envs(envs.iter().map(|(k, v)| (*k, *v)))
         .stdin(if stdin.is_some() {
             Stdio::piped()
         } else {
@@ -544,6 +717,102 @@ mod tests {
         fs::write(ws.join("node_modules/x/index.js"), "junk").unwrap();
         let sb = Sandbox::at(temp(&format!("{tag}-sb")));
         (ws, sb)
+    }
+
+    #[test]
+    fn accept_hunks_applies_part_and_review_keeps_the_rest() {
+        let ws = temp("hunks-ws");
+        let original: String = (1..=40).map(|i| format!("line {i}\n")).collect();
+        fs::write(ws.join("f.txt"), &original).unwrap();
+        let sbx = Sandbox::at(temp("hunks-sbx"));
+        sbx.create(&ws).unwrap();
+        // two far-apart edits: two hunks
+        let edited = original
+            .replace("line 3\n", "line 3 CHANGED\n")
+            .replace("line 35\n", "line 35 CHANGED\n");
+        fs::write(sbx.work_dir().join("f.txt"), &edited).unwrap();
+        sbx.changes().unwrap();
+
+        let hunks = sbx.file_hunks("f.txt").unwrap();
+        assert_eq!(hunks.len(), 2);
+        assert!(hunks[0].header.starts_with("@@"));
+        assert_eq!((hunks[0].added, hunks[0].removed), (1, 1));
+
+        assert_eq!(
+            sbx.accept_hunks(&ws, "f.txt", &[0]).unwrap(),
+            AcceptOutcome::Applied
+        );
+        let real = fs::read_to_string(ws.join("f.txt")).unwrap();
+        assert!(real.contains("line 3 CHANGED") && !real.contains("line 35 CHANGED"));
+
+        // Review still shows the other hunk only
+        let left = sbx.changes().unwrap();
+        assert_eq!(left.len(), 1);
+        assert!(
+            left[0].diff.contains("line 35 CHANGED") && !left[0].diff.contains("line 3 CHANGED")
+        );
+        assert_eq!(sbx.file_hunks("f.txt").unwrap().len(), 1);
+
+        // the rest, by index 0 of what's left = the whole remaining file
+        assert_eq!(
+            sbx.accept_hunks(&ws, "f.txt", &[0]).unwrap(),
+            AcceptOutcome::Applied
+        );
+        assert_eq!(fs::read_to_string(ws.join("f.txt")).unwrap(), edited);
+        assert!(sbx.changes().unwrap().is_empty());
+        assert!(
+            sbx.accept_hunks(&ws, "f.txt", &[0]).is_err(),
+            "nothing left to accept"
+        );
+    }
+
+    #[test]
+    fn accept_hunks_conflict_changes_nothing() {
+        let ws = temp("hunks-conflict-ws");
+        let original: String = (1..=40).map(|i| format!("line {i}\n")).collect();
+        fs::write(ws.join("f.txt"), &original).unwrap();
+        let sbx = Sandbox::at(temp("hunks-conflict-sbx"));
+        sbx.create(&ws).unwrap();
+        let edited = original
+            .replace("line 3\n", "line 3 AGENT\n")
+            .replace("line 35\n", "line 35 AGENT\n");
+        fs::write(sbx.work_dir().join("f.txt"), &edited).unwrap();
+        sbx.changes().unwrap();
+        // the user changed the same line in the real project meanwhile
+        fs::write(
+            ws.join("f.txt"),
+            original.replace("line 3\n", "line 3 USER\n"),
+        )
+        .unwrap();
+
+        let out = sbx.accept_hunks(&ws, "f.txt", &[0]).unwrap();
+        assert!(matches!(out, AcceptOutcome::Conflict { .. }));
+        assert!(
+            fs::read_to_string(ws.join("f.txt"))
+                .unwrap()
+                .contains("line 3 USER")
+        );
+        assert_eq!(
+            sbx.file_hunks("f.txt").unwrap().len(),
+            2,
+            "baseline untouched"
+        );
+    }
+
+    #[test]
+    fn baseline_file_returns_the_original_or_none_for_new_files() {
+        let ws = temp("baseline-ws");
+        fs::write(ws.join("a.txt"), "original").unwrap();
+        let sbx = Sandbox::at(temp("baseline-sbx"));
+        sbx.create(&ws).unwrap();
+        fs::write(sbx.work_dir().join("a.txt"), "changed").unwrap();
+        fs::write(sbx.work_dir().join("new.txt"), "fresh").unwrap();
+        assert_eq!(
+            sbx.baseline_file("a.txt").unwrap().as_deref(),
+            Some(&b"original"[..])
+        );
+        assert_eq!(sbx.baseline_file("new.txt").unwrap(), None);
+        assert!(sbx.baseline_file("../escape").is_err());
     }
 
     #[test]

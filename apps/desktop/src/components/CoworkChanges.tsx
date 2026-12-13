@@ -8,6 +8,7 @@ import {
 } from "../ipc";
 import type { CoworkTask, SandboxFileChange } from "../types";
 import { DiffPreview } from "./DiffBlock";
+import { HunkPicker } from "./HunkPicker";
 import { Icon } from "./Icon";
 
 type RowState =
@@ -304,6 +305,11 @@ export function CoworkChanges({
                     <Icon name={isOpen ? "chevron-down" : "chevron-right"} size={12} />
                     <span className={`cwc-kind is-${f.kind}`}>{KIND_LABEL[f.kind]}</span>
                     <code className="cwc-path">{f.path}</code>
+                    {task.user_edited?.includes(f.path) && (
+                      <span className="cf-you" title="You edited this file in the Files tab">
+                        edited by you
+                      </span>
+                    )}
                     {f.binary ? (
                       <span className="cwc-muted">binary</span>
                     ) : (
@@ -388,11 +394,24 @@ export function CoworkChanges({
                     <div className="cwc-empty">Binary file: no preview.</div>
                   ) : (
                     <>
-                      <DiffPreview
-                        code={f.diff.replace(
-                          /^(diff --git |index |new file mode |deleted file mode |similarity ).*\n/gm,
-                          ""
-                        )}
+                      <HunkPicker
+                        taskId={task.id}
+                        path={f.path}
+                        diff={f.diff}
+                        enabled={!live && !f.binary && !busy}
+                        onApplied={(changeset) => {
+                          setFiles(changeset.files);
+                          onTaskUpdated(changeset.task);
+                        }}
+                        onConflict={(message) => setRow(f.path, { kind: "conflict", message })}
+                        fallback={
+                          <DiffPreview
+                            code={f.diff.replace(
+                              /^(diff --git |index |new file mode |deleted file mode |similarity ).*\n/gm,
+                              ""
+                            )}
+                          />
+                        }
                       />
                       {f.truncated && (
                         <div className="cwc-muted cwc-pad">

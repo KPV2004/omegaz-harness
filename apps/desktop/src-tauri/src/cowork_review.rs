@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use omegaz_core::config;
-use omegaz_core::cowork::sandbox::{AcceptOutcome, FileChange, Sandbox};
+use omegaz_core::cowork::sandbox::{AcceptOutcome, DiffHunk, FileChange, Sandbox};
 use omegaz_core::cowork::{CoworkTask, ReviewAction, ReviewEntry, TaskStatus};
 use serde::Serialize;
 
@@ -113,6 +113,52 @@ pub async fn cowork_accept_file(
                 ReviewAction::Overwritten
             } else {
                 ReviewAction::Accepted
+            };
+            log(&mut ctx, &path, action)?;
+        }
+        Ok(AcceptResultDto {
+            outcome,
+            changeset: changeset(ctx)?,
+        })
+    })
+    .await
+    .map_err(err)?
+}
+
+/// The hunks of one changed file, to apply part of it.
+#[tauri::command]
+pub async fn cowork_file_hunks(task_id: String, path: String) -> Result<Vec<DiffHunk>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ctx = load(&task_id)?;
+        ctx.sandbox.file_hunks(&path).map_err(err)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Apply only some hunks of a file to the project; the rest stays in review.
+#[tauri::command]
+pub async fn cowork_accept_hunks(
+    task_id: String,
+    path: String,
+    hunks: Vec<usize>,
+) -> Result<AcceptResultDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut ctx = load(&task_id)?;
+        let workspace = PathBuf::from(&ctx.task.workspace);
+        let total = ctx.sandbox.file_hunks(&path).map_err(err)?.len();
+        let outcome = ctx
+            .sandbox
+            .accept_hunks(&workspace, &path, &hunks)
+            .map_err(err)?;
+        if outcome == AcceptOutcome::Applied {
+            let mut picked = hunks.clone();
+            picked.sort_unstable();
+            picked.dedup();
+            let action = if picked.len() >= total {
+                ReviewAction::Accepted
+            } else {
+                ReviewAction::PartiallyAccepted
             };
             log(&mut ctx, &path, action)?;
         }

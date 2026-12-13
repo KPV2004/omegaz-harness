@@ -7,6 +7,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub mod files;
 pub mod sandbox;
 pub mod verify;
 
@@ -19,6 +20,37 @@ pub enum CoworkAutonomy {
     AskEveryStep,
     Sandbox,
     Trusted,
+}
+
+/// What the agent may do in a Cowork task without asking. Independent of the pacing
+/// (`CoworkAutonomy`: run all steps or step by step).
+///
+/// | level     | edit files in the sandbox | run commands                         |
+/// |-----------|---------------------------|--------------------------------------|
+/// | ReadOnly  | refused                   | refused                              |
+/// | Ask       | asks every time           | asks every time (saved rules ignored)|
+/// | Half      | allowed                   | asks, unless an "Always allow" rule  |
+/// | Full      | allowed                   | allowed, except risky commands       |
+///
+/// Full needs a sandbox: without one the task runs as Half.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionLevel {
+    ReadOnly,
+    Ask,
+    #[default]
+    Half,
+    Full,
+}
+
+impl PermissionLevel {
+    /// What actually applies: Full is only honoured with a sandbox copy to work in.
+    pub fn effective(self, has_sandbox: bool) -> Self {
+        match self {
+            PermissionLevel::Full if !has_sandbox => PermissionLevel::Half,
+            other => other,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +103,9 @@ pub struct CoworkTask {
     pub provider: String,
     pub model: String,
     pub autonomy: CoworkAutonomy,
+    /// Older tasks have none: Half, which is how every task behaved before.
+    #[serde(default)]
+    pub permission_level: PermissionLevel,
     pub status: TaskStatus,
     pub plan: Vec<CoworkStep>,
     #[serde(default)]
@@ -87,6 +122,9 @@ pub struct CoworkTask {
     /// What the user did with each sandbox change, newest last.
     #[serde(default)]
     pub review_log: Vec<ReviewEntry>,
+    /// Sandbox files the user changed in the Files tab (Review labels them "edited by you").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub user_edited: Vec<String>,
     /// The verification gate's latest result (checks run after the last step).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verification: Option<verify::VerificationState>,
@@ -101,6 +139,8 @@ pub enum ReviewAction {
     /// accepted by replacing a real file that had changed meanwhile
     Overwritten,
     Rejected,
+    /// some hunks of the file applied; the rest stays in review
+    PartiallyAccepted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -549,6 +589,7 @@ mod tests {
             provider: "openai".to_string(),
             model: "gpt-4o".to_string(),
             autonomy: CoworkAutonomy::Sandbox,
+            permission_level: Default::default(),
             status: TaskStatus::Running,
             plan: vec![
                 CoworkStep {
@@ -582,6 +623,7 @@ mod tests {
             sandbox: None,
             review_log: Vec::new(),
             verification: None,
+            user_edited: Vec::new(),
             created_at: 100,
             updated_at,
         }

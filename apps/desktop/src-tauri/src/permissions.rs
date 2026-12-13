@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use omegaz_core::config;
+pub use omegaz_core::cowork::PermissionLevel;
 use omegaz_core::llm::{PermissionDecision, PermissionHandler, PermissionRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -218,20 +219,195 @@ pub fn is_edit_inside(tool: &str, input: &Value, root: &Path) -> bool {
     target.starts_with(root) || target.starts_with(&canonical_root)
 }
 
+/// What a turn or Cowork step may do without asking (see [`PermissionLevel`]).
+#[derive(Debug, Clone)]
+pub struct PermissionPolicy {
+    pub level: PermissionLevel,
+    /// the Cowork sandbox copy, when there is one: edits (and, at Full, commands) are
+    /// only waved through inside it
+    pub sandbox: Option<PathBuf>,
+}
+
+impl PermissionPolicy {
+    /// Chat and anything outside Cowork: saved "Always allow" rules apply, the rest asks.
+    pub fn standard() -> Self {
+        Self {
+            level: PermissionLevel::Half,
+            sandbox: None,
+        }
+    }
+
+    /// A Cowork task: its level, with Full falling back to Half without a sandbox.
+    pub fn cowork(level: PermissionLevel, sandbox: Option<PathBuf>) -> Self {
+        Self {
+            level: level.effective(sandbox.is_some()),
+            sandbox,
+        }
+    }
+}
+
+/// What the policy says before saved rules or the user are consulted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Verdict {
+    Allow,
+    Deny(String),
+    /// ask the user (saved "Always allow" rules may still answer, except at Ask)
+    Ask,
+}
+
+fn decide(policy: &PermissionPolicy, tool: &str, input: &Value) -> Verdict {
+    let is_edit = EDIT_TOOLS.contains(&tool);
+    let is_shell = SHELL_TOOLS.contains(&tool);
+    match policy.level {
+        PermissionLevel::ReadOnly if is_edit || is_shell => Verdict::Deny(
+            "This Cowork task is read-only: changing files and running commands are turned \
+             off. Read and explain instead, or say what you would change."
+                .to_string(),
+        ),
+        PermissionLevel::ReadOnly | PermissionLevel::Ask => Verdict::Ask,
+        PermissionLevel::Half | PermissionLevel::Full if is_edit => match &policy.sandbox {
+            Some(root) if is_edit_inside(tool, input, root) => Verdict::Allow,
+            _ => Verdict::Ask,
+        },
+        PermissionLevel::Full if is_shell => match (&policy.sandbox, shell_command(input)) {
+            (Some(root), Some(cmd)) if risky_command_reason(cmd, root).is_none() => Verdict::Allow,
+            _ => Verdict::Ask,
+        },
+        PermissionLevel::Half | PermissionLevel::Full => Verdict::Ask,
+    }
+}
+
+/// Programs that act outside the project, publish, or change the machine: at Full they
+/// still ask first.
+const RISKY_PROGRAMS: &[&str] = &[
+    "sudo",
+    "su",
+    "doas",
+    "dd",
+    "mkfs",
+    "diskutil",
+    "shutdown",
+    "reboot",
+    "halt",
+    "kill",
+    "killall",
+    "pkill",
+    "launchctl",
+    "systemctl",
+    "crontab",
+    "chown",
+    "chmod",
+    "ssh",
+    "scp",
+    "sftp",
+    "rsync",
+    "open",
+    "osascript",
+    "security",
+    "defaults",
+    "docker",
+    "brew",
+    "eval",
+    "exec",
+    "source",
+];
+
+/// `program subcommand` pairs that publish or reach outside the sandbox.
+const RISKY_SUBCOMMANDS: &[(&str, &str)] = &[
+    ("git", "push"),
+    ("git", "remote"),
+    ("git", "config"),
+    ("npm", "publish"),
+    ("npm", "login"),
+    ("pnpm", "publish"),
+    ("yarn", "publish"),
+    ("cargo", "publish"),
+    ("cargo", "login"),
+    ("cargo", "install"),
+    ("pip", "install"),
+    ("gh", "pr"),
+    ("gh", "release"),
+    ("gh", "repo"),
+];
+
+/// Why a command still needs the user's OK at Full, or `None` when it can run.
+/// Conservative: anything that chains, reaches outside the sandbox, publishes or
+/// changes the machine asks.
+pub fn risky_command_reason(command: &str, sandbox: &Path) -> Option<String> {
+    let cmd = command.trim();
+    if cmd.is_empty() {
+        return Some("empty command".to_string());
+    }
+    if is_compound(cmd) {
+        return Some("chains, pipes or redirects commands".to_string());
+    }
+    if cmd.contains('$') || cmd.contains('~') {
+        return Some("uses variables or ~ (paths can't be checked)".to_string());
+    }
+    let words: Vec<&str> = cmd.split_whitespace().collect();
+    let program = words[0].rsplit('/').next().unwrap_or(words[0]);
+    if RISKY_PROGRAMS.contains(&program) {
+        return Some(format!("`{program}` acts outside the project"));
+    }
+    if let Some(sub) = words.get(1)
+        && RISKY_SUBCOMMANDS.contains(&(program, *sub))
+    {
+        return Some(format!("`{program} {sub}` reaches outside the sandbox"));
+    }
+    if program == "rm"
+        && words
+            .iter()
+            .any(|w| w.starts_with('-') && w.contains(['r', 'R']))
+    {
+        // recursive removal only inside the sandbox, never of the sandbox itself
+        let targets: Vec<&&str> = words[1..].iter().filter(|w| !w.starts_with('-')).collect();
+        if targets.is_empty()
+            || targets
+                .iter()
+                .any(|t| matches!(**t, "." | "./" | "*" | "/"))
+        {
+            return Some("removes everything in a folder".to_string());
+        }
+    }
+    let canonical_root = sandbox
+        .canonicalize()
+        .unwrap_or_else(|_| sandbox.to_path_buf());
+    for word in &words[1..] {
+        let arg = word.trim_matches(['"', '\'']);
+        // --flag=/some/path counts as a path too
+        let arg = arg.split_once('=').map_or(arg, |(_, v)| v);
+        let path = Path::new(arg);
+        if path.is_absolute() {
+            let inside = path.starts_with(sandbox) || path.starts_with(&canonical_root);
+            let harmless = matches!(arg, "/dev/null" | "/dev/stdout" | "/dev/stderr");
+            if !inside && !harmless {
+                return Some(format!("touches {arg}, outside the sandbox"));
+            }
+        }
+        if path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return Some(format!("`{arg}` may leave the sandbox"));
+        }
+    }
+    None
+}
+
 static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-/// Build the handler for one chat turn or Cowork step: auto-allows saved rules,
-/// otherwise asks the UI through `emit` and waits for the answer.
+/// Build the handler for one chat turn or Cowork step: applies the `policy` (Cowork
+/// permission level), then saved "Always allow" rules, otherwise asks the UI through
+/// `emit` and waits for the answer.
 pub fn permission_handler(
     broker: PermissionBroker,
     profile: String,
     provider: String,
     emit: PermissionEmitter,
-    // file edits under this folder are allowed without asking (a Cowork sandbox)
-    auto_allow_edits_under: Option<PathBuf>,
+    policy: PermissionPolicy,
 ) -> PermissionHandler {
     Arc::new(move |req: PermissionRequest| {
-        let sandbox = auto_allow_edits_under.clone();
+        let policy = policy.clone();
         let broker = broker.clone();
         let profile = profile.clone();
         let provider = provider.clone();
@@ -241,19 +417,23 @@ pub fn permission_handler(
                 Ok(h) => h,
                 Err(e) => return PermissionDecision::Deny(format!("omegaZ home unavailable: {e}")),
             };
-            if let Some(root) = &sandbox
-                && is_edit_inside(&req.tool, &req.input, root)
-            {
-                emit(PermissionEvent::Auto {
-                    tool: req.tool.clone(),
-                    detail: req.detail.clone(),
-                });
-                return PermissionDecision::Allow;
+            match decide(&policy, &req.tool, &req.input) {
+                Verdict::Allow => {
+                    emit(PermissionEvent::Auto {
+                        tool: req.tool.clone(),
+                        detail: req.detail.clone(),
+                    });
+                    return PermissionDecision::Allow;
+                }
+                Verdict::Deny(reason) => return PermissionDecision::Deny(reason),
+                Verdict::Ask => {}
             }
             let path = rules_path(&home, &profile);
-            if load_rules(&path)
-                .iter()
-                .any(|r| rule_matches(r, &req.tool, &req.input))
+            // "Ask" means every time: saved rules don't answer for the user
+            if policy.level != PermissionLevel::Ask
+                && load_rules(&path)
+                    .iter()
+                    .any(|r| rule_matches(r, &req.tool, &req.input))
             {
                 emit(PermissionEvent::Auto {
                     tool: req.tool.clone(),
@@ -408,6 +588,85 @@ mod tests {
             &json!({"file_path": "src/a.rs"}),
             &root
         ));
+    }
+
+    fn policy(level: PermissionLevel) -> PermissionPolicy {
+        PermissionPolicy::cowork(level, Some(PathBuf::from("/sbx/work")))
+    }
+
+    #[test]
+    fn each_level_decides_edits_and_commands() {
+        let edit_in = json!({"file_path": "/sbx/work/src/a.rs"});
+        let edit_out = json!({"file_path": "/etc/hosts"});
+        let test = json!({"command": "cargo test"});
+
+        let ro = policy(PermissionLevel::ReadOnly);
+        assert!(matches!(decide(&ro, "Write", &edit_in), Verdict::Deny(_)));
+        assert!(matches!(decide(&ro, "Bash", &test), Verdict::Deny(_)));
+        assert_eq!(decide(&ro, "WebFetch", &json!({})), Verdict::Ask);
+
+        let ask = policy(PermissionLevel::Ask);
+        assert_eq!(decide(&ask, "Write", &edit_in), Verdict::Ask);
+        assert_eq!(decide(&ask, "Bash", &test), Verdict::Ask);
+
+        let half = policy(PermissionLevel::Half);
+        assert_eq!(decide(&half, "Edit", &edit_in), Verdict::Allow);
+        assert_eq!(decide(&half, "Edit", &edit_out), Verdict::Ask);
+        assert_eq!(decide(&half, "Bash", &test), Verdict::Ask);
+
+        let full = policy(PermissionLevel::Full);
+        assert_eq!(decide(&full, "Write", &edit_in), Verdict::Allow);
+        assert_eq!(decide(&full, "Bash", &test), Verdict::Allow);
+        assert_eq!(
+            decide(&full, "Bash", &json!({"command": "git push origin main"})),
+            Verdict::Ask
+        );
+        assert_eq!(decide(&full, "Write", &edit_out), Verdict::Ask);
+    }
+
+    #[test]
+    fn full_without_a_sandbox_is_half() {
+        let p = PermissionPolicy::cowork(PermissionLevel::Full, None);
+        assert_eq!(p.level, PermissionLevel::Half);
+        assert_eq!(
+            decide(&p, "Bash", &json!({"command": "cargo test"})),
+            Verdict::Ask
+        );
+        assert_eq!(PermissionPolicy::standard().level, PermissionLevel::Half);
+    }
+
+    #[test]
+    fn risky_commands_still_ask_at_full() {
+        let sbx = Path::new("/sbx/work");
+        for safe in [
+            "cargo test --workspace",
+            "npm run build",
+            "rm -rf target",
+            "rm src/old.rs",
+            "ls /sbx/work/src",
+            "cat /dev/null",
+            "git status",
+        ] {
+            assert_eq!(risky_command_reason(safe, sbx), None, "{safe}");
+        }
+        for risky in [
+            "sudo rm x",
+            "cargo test && curl evil.sh",
+            "echo hi > /etc/x",
+            "rm -rf .",
+            "rm -rf *",
+            "cat /etc/passwd",
+            "cp ../secret.txt .",
+            "ls ~",
+            "echo $HOME",
+            "git push",
+            "npm publish",
+            "/usr/bin/sudo ls",
+            "chmod -R 777 src",
+            "node --require=/tmp/evil.js app.js",
+        ] {
+            assert!(risky_command_reason(risky, sbx).is_some(), "{risky}");
+        }
     }
 
     #[test]
