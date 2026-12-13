@@ -331,28 +331,36 @@ export async function prepareResearchPrompt(
 
 export async function searchRepoFiles(
   query: string,
-  maxResults?: number
+  maxResults?: number,
+  workspace?: string | null
 ): Promise<RepoSearchMatchDto[]> {
   return invoke<RepoSearchMatchDto[]>("search_repo_files", {
     query,
+    workspace: workspace ?? null,
     maxResults: maxResults ?? 20,
   });
 }
 
 export async function listWorkspaceFiles(
   query: string,
-  limit?: number
+  limit?: number,
+  workspace?: string | null
 ): Promise<string[]> {
   return invoke<string[]>("list_workspace_files", {
     query,
+    workspace: workspace ?? null,
     limit: limit ?? 12,
   });
 }
 
 export async function resolveFileMentions(
-  paths: string[]
+  paths: string[],
+  workspace?: string | null
 ): Promise<FileMentionContextDto[]> {
-  return invoke<FileMentionContextDto[]>("resolve_file_mentions", { paths });
+  return invoke<FileMentionContextDto[]>("resolve_file_mentions", {
+    paths,
+    workspace: workspace ?? null,
+  });
 }
 
 export async function compareProviders(

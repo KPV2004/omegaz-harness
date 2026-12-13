@@ -113,6 +113,10 @@ impl Sandbox {
         if !workspace.is_dir() {
             bail!("ไม่พบโฟลเดอร์ workspace {}", workspace.display());
         }
+        // never copy the whole disk or the home folder
+        if crate::patch::is_too_broad_workspace(workspace) {
+            bail!("{}", crate::patch::too_broad_workspace_message(workspace));
+        }
         if self.root.exists() {
             fs::remove_dir_all(&self.root)
                 .with_context(|| format!("ลบ sandbox เก่าไม่ได้: {}", self.root.display()))?;
@@ -494,7 +498,9 @@ fn list_source_files(workspace: &Path) -> Result<(Vec<PathBuf>, bool)> {
 }
 
 fn walk(root: &Path, rel: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
-    for entry in fs::read_dir(root.join(rel))? {
+    let dir = root.join(rel);
+    let entries = fs::read_dir(&dir).with_context(|| format!("can't read {}", dir.display()))?;
+    for entry in entries {
         let entry = entry?;
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
