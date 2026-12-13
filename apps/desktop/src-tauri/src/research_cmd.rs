@@ -13,7 +13,7 @@ use omegaz_core::privacy;
 use omegaz_core::research::pipeline::{
     DeepResearch, PipelineConfig, ResearchEvent, ResearchReport, WebPages, report_to_knowledge_note,
 };
-use omegaz_core::research::search::{self, SEARCH_PROVIDERS};
+use omegaz_core::research::search;
 use omegaz_core::usage::utc_date_from_unix_secs;
 use serde::{Deserialize, Serialize};
 
@@ -70,7 +70,7 @@ pub fn research_status() -> Result<ResearchStatus, String> {
         },
         Ok(None) => ResearchStatus {
             search_provider: None,
-            problem: Some(setup_hint()),
+            problem: Some(disabled_hint()),
         },
         Err(e) => ResearchStatus {
             search_provider: None,
@@ -79,12 +79,8 @@ pub fn research_status() -> Result<ResearchStatus, String> {
     })
 }
 
-fn setup_hint() -> String {
-    let vars: Vec<&str> = SEARCH_PROVIDERS.iter().map(|(_, v)| *v).collect();
-    format!(
-        "Deep research needs a web search API key. Set one of {} in the environment omegaZ starts from, or choose a provider under [research] in config.toml.",
-        vars.join(", ")
-    )
+fn disabled_hint() -> String {
+    "Web search is disabled in config.toml ([research] search_provider = \"none\").".to_string()
 }
 
 #[tauri::command]
@@ -133,7 +129,7 @@ pub async fn deep_research(
 
     let search = search::resolve_search_provider(&cfg.research)
         .map_err(|e| format!("{e:#}"))?
-        .ok_or_else(setup_hint)?;
+        .ok_or_else(disabled_hint)?;
     let settings = resolve_effective_provider_settings(&cfg, &profile.provider, None);
     let provider = llm::create_provider_in_dir(&profile, settings.as_ref(), None)
         .map_err(|e| e.to_string())?;
