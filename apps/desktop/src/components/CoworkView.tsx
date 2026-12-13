@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -37,6 +39,11 @@ import { PermissionCard } from "./PermissionCard";
 import { ActivityLog } from "./ThinkingIndicator";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { CoworkVerification } from "./CoworkVerification";
+
+// CodeMirror is only downloaded when someone opens a task's Files tab
+const CoworkFiles = lazy(() =>
+  import("./CoworkFiles").then((m) => ({ default: m.CoworkFiles }))
+);
 import { ModelPicker } from "./ModelPicker";
 import { API_PROVIDERS, ProviderIcon, ProviderPicker } from "./ProviderPicker";
 import { useFloatingMenu } from "./useFloatingMenu";
@@ -341,6 +348,9 @@ export function CoworkView({
   // work on a private copy and review changes before they reach the project
   const [sandboxDraft, setSandboxDraft] = useState(true);
   const [permissionDraft, setPermissionDraft] = useState<PermissionLevel>("half");
+  // the open task's view: its timeline, or its files (tree, editor, diff)
+  const [taskTab, setTaskTab] = useState<"task" | "files">("task");
+  useEffect(() => setTaskTab("task"), [activeTaskId]);
   // Full only exists with a sandbox: turning the sandbox off steps down to Half
   useEffect(() => {
     if (!sandboxDraft) setPermissionDraft((p) => (p === "full" ? "half" : p));
@@ -1487,6 +1497,22 @@ export function CoworkView({
                   <span>Rules</span> {activeTask.constraints}
                 </p>
               )}
+              {!isPlanPhase && (
+                <div className="sc-seg cw-tabs" role="tablist" aria-label="Task view">
+                  {(["task", "files"] as const).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      role="tab"
+                      aria-selected={taskTab === t}
+                      className={taskTab === t ? "is-selected" : ""}
+                      onClick={() => setTaskTab(t)}
+                    >
+                      {t === "task" ? "Task" : "Files"}
+                    </button>
+                  ))}
+                </div>
+              )}
               {!isPlanPhase && totalStepsCount > 0 && (
                 <div
                   className={`cw-progress is-${activeStatusKey}`}
@@ -1533,6 +1559,18 @@ export function CoworkView({
                   Dismiss
                 </button>
               </div>
+            )}
+
+            {taskTab === "files" && !isPlanPhase && (
+              <Suspense fallback={<div className="cf-empty">Loading the editor…</div>}>
+                <CoworkFiles
+                  task={activeTask}
+                  isTauri={isTauri}
+                  agentRunning={isExecuting}
+                  refreshKey={changesRefreshKey}
+                  onTaskUpdated={onTaskUpserted}
+                />
+              </Suspense>
             )}
 
             {/* PLAN REVIEW */}
@@ -1649,7 +1687,7 @@ export function CoworkView({
             )}
 
             {/* WORK TIMELINE */}
-            {isWorkPhase && (
+            {taskTab === "task" && isWorkPhase && (
               <section className="cw-work">
                 {activeTask.verification &&
                   ["running", "fixing"].includes(activeTask.verification.status) && (
@@ -1796,7 +1834,7 @@ export function CoworkView({
             )}
 
             {/* REVIEW & DONE */}
-            {isReviewOrDone && (
+            {taskTab === "task" && isReviewOrDone && (
               <section className="cw-review">
                 {activeTask.verification && (
                   <CoworkVerification state={activeTask.verification} />

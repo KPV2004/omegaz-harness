@@ -1,5 +1,9 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
+  FileContent,
+  FileVersions,
+  FolderListing,
+  SavedFile,
   DeepResearchRequest,
   DeepResearchResult,
   ResearchEvent,
@@ -161,6 +165,34 @@ export async function coworkActiveRuns(): Promise<CoworkActiveRun[]> {
 /** What the Cowork agent changed in its sandbox, not yet reviewed. */
 export async function coworkChanges(taskId: string): Promise<CoworkChangeset> {
   return invoke<CoworkChangeset>("cowork_changes", { taskId });
+}
+
+/** One folder of a Cowork task (path "" = the top). */
+export async function coworkListDir(taskId: string, path: string): Promise<FolderListing> {
+  return invoke<FolderListing>("cowork_list_dir", { taskId, path });
+}
+
+export async function coworkReadFile(taskId: string, path: string): Promise<FileContent> {
+  return invoke<FileContent>("cowork_read_file", { taskId, path });
+}
+
+/** Both sides of a file's diff; against "baseline" (task start) or "workspace" (real project). */
+export async function coworkFileVersions(
+  taskId: string,
+  path: string,
+  against: "baseline" | "workspace"
+): Promise<FileVersions> {
+  return invoke<FileVersions>("cowork_file_versions", { taskId, path, against });
+}
+
+/** Saves into the sandbox copy; fails if the file changed since `expectedVersion`. */
+export async function coworkWriteFile(
+  taskId: string,
+  path: string,
+  content: string,
+  expectedVersion: string | null
+): Promise<SavedFile> {
+  return invoke<SavedFile>("cowork_write_file", { taskId, path, content, expectedVersion });
 }
 
 export async function coworkAcceptFile(

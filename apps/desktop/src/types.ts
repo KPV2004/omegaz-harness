@@ -803,6 +803,8 @@ export interface CoworkTask {
   sandbox?: SandboxInfo | null;
   review_log?: ReviewEntry[];
   verification?: VerificationState | null;
+  /** sandbox files the user changed in the Files tab */
+  user_edited?: string[];
   created_at: number;
   updated_at: number;
 }
@@ -960,4 +962,42 @@ export interface DeepResearchResult {
 export interface ResearchStatus {
   searchProvider: string | null;
   problem: string | null;
+}
+
+// ---------- Cowork Files tab (src-tauri/src/cowork_files.rs) ----------
+
+export interface DirEntry {
+  name: string;
+  /** relative to the task folder, "/"-separated */
+  path: string;
+  is_dir: boolean;
+  size: number;
+}
+
+export interface FolderListing {
+  /** "sandbox" = the task's copy (editable); "workspace" = the real project, read-only */
+  root: "sandbox" | "workspace";
+  editable: boolean;
+  entries: DirEntry[];
+}
+
+export interface FileContent {
+  path: string;
+  /** null for binary or too-large files */
+  content: string | null;
+  binary: boolean;
+  too_large: boolean;
+  size: number;
+  version: string;
+}
+
+export interface FileVersions {
+  original: string | null;
+  current: string | null;
+  binary: boolean;
+}
+
+export interface SavedFile {
+  version: string;
+  task: CoworkTask;
 }

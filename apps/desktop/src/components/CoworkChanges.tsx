@@ -304,6 +304,11 @@ export function CoworkChanges({
                     <Icon name={isOpen ? "chevron-down" : "chevron-right"} size={12} />
                     <span className={`cwc-kind is-${f.kind}`}>{KIND_LABEL[f.kind]}</span>
                     <code className="cwc-path">{f.path}</code>
+                    {task.user_edited?.includes(f.path) && (
+                      <span className="cf-you" title="You edited this file in the Files tab">
+                        edited by you
+                      </span>
+                    )}
                     {f.binary ? (
                       <span className="cwc-muted">binary</span>
                     ) : (
