@@ -4,12 +4,15 @@ mod cowork_runner;
 mod knowledge;
 mod mod_market;
 mod permissions;
+mod shell_path;
 
 use tauri::{Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // before anything else: apps opened from Finder don't get the terminal's PATH
+    shell_path::inherit_shell_path();
     omegaz_core::observability::init_tracing();
     tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
