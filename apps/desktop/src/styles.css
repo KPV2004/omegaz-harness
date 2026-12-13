@@ -12453,19 +12453,42 @@ button.kb-chip-project:hover {
 }
 .cw-seg button:disabled { opacity: 0.45; cursor: not-allowed; }
 
-/* ---------- Cowork Files tab: tree, editor, diff ---------- */
-.cw-tabs { margin: 10px 0 4px; align-self: flex-start; }
-.cf {
-  display: grid;
-  grid-template-columns: minmax(180px, 260px) minmax(0, 1fr);
-  height: min(70vh, 760px);
-  min-height: 360px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-  background: var(--glass-surface);
-  margin-bottom: 14px;
+/* ---------- Cowork files: tree panel (left of the page) + editor / diff (centre) ---------- */
+.cf-panel {
+  width: 264px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--border-subtle);
+  background: var(--glass-sidebar);
 }
+.cf-panel .cf-check { margin: 0; padding: 6px 12px; border-bottom: 1px solid var(--border-subtle); }
+.cf-count {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--status-warn-bg);
+  color: var(--status-warn-text);
+  font-size: 10px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.cf-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 12px;
+  border: 0;
+  border-right: 1px solid var(--border-subtle);
+  background: none;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.cf-back:hover { color: var(--text-primary); background: var(--bg-hover); }
+.cf-back-icon { transform: rotate(180deg); }
 .cf-tree { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border-subtle); }
 .cf-tree-head {
   display: flex;
@@ -12515,7 +12538,7 @@ button.kb-chip-project:hover {
   line-height: 1.5;
   flex-shrink: 0;
 }
-.cf-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.cf-main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--glass-surface); }
 .cf-tabs { display: flex; overflow-x: auto; border-bottom: 1px solid var(--border-subtle); }
 .cf-tab { display: flex; align-items: center; border-right: 1px solid var(--border-subtle); }
 .cf-tab > button:first-child {
@@ -12555,7 +12578,14 @@ button.kb-chip-project:hover {
 .cf-diff.is-split .cm-mergeView .cm-editor { height: auto; }
 .cf-empty { display: grid; place-items: center; height: 100%; padding: 24px; font-size: 12.5px; color: var(--text-muted); text-align: center; }
 .cf-empty.is-error { color: var(--status-err-text); }
-@media (max-width: 720px) {
-  .cf { grid-template-columns: minmax(0, 1fr); grid-template-rows: 200px minmax(0, 1fr); height: auto; }
-  .cf-tree { border-right: 0; border-bottom: 1px solid var(--border-subtle); }
+/* narrow windows: the panel floats over the page instead of squeezing it */
+@media (max-width: 900px) {
+  .cf-panel {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 5;
+    width: min(280px, 85vw);
+    background: var(--bg-sidebar);
+    box-shadow: var(--shadow-modal);
+  }
 }

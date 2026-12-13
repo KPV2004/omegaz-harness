@@ -40,10 +40,15 @@ import { ActivityLog } from "./ThinkingIndicator";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { CoworkVerification } from "./CoworkVerification";
 
-// CodeMirror is only downloaded when someone opens a task's Files tab
-const CoworkFiles = lazy(() =>
-  import("./CoworkFiles").then((m) => ({ default: m.CoworkFiles }))
+import { CoworkFilesTree } from "./CoworkFilesTree";
+import { useCoworkFiles } from "./useCoworkFiles";
+
+// CodeMirror is only downloaded when a file is opened
+const CoworkFileEditor = lazy(() =>
+  import("./CoworkFileEditor").then((m) => ({ default: m.CoworkFileEditor }))
 );
+
+const FILES_PANEL_KEY = "omegaz.cowork.filesPanel";
 import { ModelPicker } from "./ModelPicker";
 import { API_PROVIDERS, ProviderIcon, ProviderPicker } from "./ProviderPicker";
 import { useFloatingMenu } from "./useFloatingMenu";
@@ -348,9 +353,21 @@ export function CoworkView({
   // work on a private copy and review changes before they reach the project
   const [sandboxDraft, setSandboxDraft] = useState(true);
   const [permissionDraft, setPermissionDraft] = useState<PermissionLevel>("half");
-  // the open task's view: its timeline, or its files (tree, editor, diff)
-  const [taskTab, setTaskTab] = useState<"task" | "files">("task");
-  useEffect(() => setTaskTab("task"), [activeTaskId]);
+  // the files panel on the left of a task (remembered)
+  const [filesPanelOpen, setFilesPanelOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(FILES_PANEL_KEY) !== "0";
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(FILES_PANEL_KEY, filesPanelOpen ? "1" : "0");
+    } catch {
+      // storage unavailable: the panel just isn't remembered
+    }
+  }, [filesPanelOpen]);
   // Full only exists with a sandbox: turning the sandbox off steps down to Half
   useEffect(() => {
     if (!sandboxDraft) setPermissionDraft((p) => (p === "full" ? "half" : p));
@@ -366,6 +383,14 @@ export function CoworkView({
   // Work execution state: the run itself lives in the Rust runner (see useCoworkRuns)
   const live = activeTask ? runs[activeTask.id] : undefined;
   const isExecuting = Boolean(live?.running);
+  // the task's files: tree on the left, open file in the centre
+  const files = useCoworkFiles({
+    task: activeTask,
+    isTauri,
+    agentRunning: isExecuting,
+    refreshKey: changesRefreshKey,
+    onTaskUpdated: onTaskUpserted,
+  });
   const runningStepIdx = live?.running ? live.stepIndex : null;
   // step whose live activity / permission log is still shown after it finished
   const lastRunIdx = live?.stepIndex ?? null;
@@ -1353,6 +1378,16 @@ export function CoworkView({
           </button>
           <button
             type="button"
+            className={`cw-details-btn ${filesPanelOpen ? "is-open" : ""}`}
+            onClick={() => setFilesPanelOpen((o) => !o)}
+            aria-pressed={filesPanelOpen}
+            title="Show or hide the task's files"
+          >
+            <Icon name="folder" size={13} />
+            <span>Files</span>
+          </button>
+          <button
+            type="button"
             className={`cw-details-btn ${drawerOpen ? "is-open" : ""}`}
             onClick={() => setDrawerOpen((o) => !o)}
             aria-expanded={drawerOpen}
@@ -1366,8 +1401,16 @@ export function CoworkView({
       </header>
 
       <div className="cw-workspace">
-        {/* Main Single-Column Task Focus */}
+        {filesPanelOpen && (
+          <CoworkFilesTree files={files} onClose={() => setFilesPanelOpen(false)} />
+        )}
+        {/* Main Single-Column Task Focus, or an open file at full width */}
         <main className="cw-main">
+          {files.showingFile ? (
+            <Suspense fallback={<div className="cf-empty">Loading the editor…</div>}>
+              <CoworkFileEditor files={files} />
+            </Suspense>
+          ) : (
           <div className="cw-column">
             <section className="cw-taskhead" aria-label="Task">
               <div className="cw-taskhead-top">
@@ -1497,22 +1540,6 @@ export function CoworkView({
                   <span>Rules</span> {activeTask.constraints}
                 </p>
               )}
-              {!isPlanPhase && (
-                <div className="sc-seg cw-tabs" role="tablist" aria-label="Task view">
-                  {(["task", "files"] as const).map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      role="tab"
-                      aria-selected={taskTab === t}
-                      className={taskTab === t ? "is-selected" : ""}
-                      onClick={() => setTaskTab(t)}
-                    >
-                      {t === "task" ? "Task" : "Files"}
-                    </button>
-                  ))}
-                </div>
-              )}
               {!isPlanPhase && totalStepsCount > 0 && (
                 <div
                   className={`cw-progress is-${activeStatusKey}`}
@@ -1559,18 +1586,6 @@ export function CoworkView({
                   Dismiss
                 </button>
               </div>
-            )}
-
-            {taskTab === "files" && !isPlanPhase && (
-              <Suspense fallback={<div className="cf-empty">Loading the editor…</div>}>
-                <CoworkFiles
-                  task={activeTask}
-                  isTauri={isTauri}
-                  agentRunning={isExecuting}
-                  refreshKey={changesRefreshKey}
-                  onTaskUpdated={onTaskUpserted}
-                />
-              </Suspense>
             )}
 
             {/* PLAN REVIEW */}
@@ -1687,7 +1702,7 @@ export function CoworkView({
             )}
 
             {/* WORK TIMELINE */}
-            {taskTab === "task" && isWorkPhase && (
+            {isWorkPhase && (
               <section className="cw-work">
                 {activeTask.verification &&
                   ["running", "fixing"].includes(activeTask.verification.status) && (
@@ -1834,7 +1849,7 @@ export function CoworkView({
             )}
 
             {/* REVIEW & DONE */}
-            {taskTab === "task" && isReviewOrDone && (
+            {isReviewOrDone && (
               <section className="cw-review">
                 {activeTask.verification && (
                   <CoworkVerification state={activeTask.verification} />
@@ -1908,6 +1923,7 @@ export function CoworkView({
               </section>
             )}
           </div>
+          )}
 
           {/* Pinned Steer Bar during Work phase */}
           {isWorkPhase && (
