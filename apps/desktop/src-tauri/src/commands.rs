@@ -471,7 +471,7 @@ fn normalize_effort_override(raw: Option<&str>) -> Option<String> {
         .map(ToString::to_string)
 }
 
-fn resolve_effective_provider_settings(
+pub(crate) fn resolve_effective_provider_settings(
     cfg: &Config,
     provider: &str,
     effort_override: Option<&str>,
@@ -487,7 +487,7 @@ fn resolve_effective_provider_settings(
     }
 }
 
-fn load_config_or_default(home: &Path) -> Result<Config, String> {
+pub(crate) fn load_config_or_default(home: &Path) -> Result<Config, String> {
     if home.join("config.toml").exists() {
         config::load_config(home).map_err(|e| e.to_string())
     } else {
@@ -495,7 +495,7 @@ fn load_config_or_default(home: &Path) -> Result<Config, String> {
     }
 }
 
-fn resolve_profile_from_config(
+pub(crate) fn resolve_profile_from_config(
     cfg: &Config,
     requested: &str,
 ) -> Result<(String, ProfileConfig), String> {
@@ -1093,7 +1093,7 @@ fn build_pending_tool_call(
     }
 }
 
-fn record_usage_in_home(
+pub(crate) fn record_usage_in_home(
     home: &Path,
     profile_name: &str,
     metrics: &TurnMetrics,

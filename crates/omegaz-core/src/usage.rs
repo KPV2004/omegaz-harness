@@ -488,7 +488,7 @@ fn unix_timestamp_secs() -> i64 {
 }
 
 /// Convert Unix epoch seconds to a UTC `YYYY-MM-DD` string using Howard Hinnant's civil calendar formula.
-fn utc_date_from_unix_secs(secs: i64) -> String {
+pub fn utc_date_from_unix_secs(secs: i64) -> String {
     let days = secs.div_euclid(86_400);
     let z = days + 719_468;
     let era = z.div_euclid(146_097);

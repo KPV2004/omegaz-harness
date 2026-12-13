@@ -35,6 +35,7 @@ export type WorkspaceView =
   | "compare"
   | "mods"
   | "knowledge"
+  | "research"
   | "workbench"
   | "usage";
 
@@ -558,6 +559,18 @@ export function Sidebar({
         >
           <Icon name="book" size={15} className="sidebar-nav-icon" />
           <span className="sidebar-nav-label">Knowledge</span>
+        </button>
+
+        <button
+          type="button"
+          className={`sidebar-nav-item ${activeView === "research" ? "is-active" : ""}`}
+          onClick={() => onSelectView("research")}
+          aria-current={activeView === "research" ? "page" : undefined}
+          aria-label="Research"
+          title={collapsed ? "Research" : undefined}
+        >
+          <Icon name="search" size={15} className="sidebar-nav-icon" />
+          <span className="sidebar-nav-label">Research</span>
         </button>
 
         <button

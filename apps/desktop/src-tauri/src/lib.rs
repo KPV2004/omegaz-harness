@@ -4,6 +4,7 @@ mod cowork_runner;
 mod knowledge;
 mod mod_market;
 mod permissions;
+mod research_cmd;
 mod shell_path;
 
 use tauri::{Emitter, Manager};
@@ -121,6 +122,9 @@ pub fn run() {
             commands::set_ui_settings,
             commands::builtin_theme_ids,
             commands::reset_theme,
+            research_cmd::research_status,
+            research_cmd::deep_research,
+            research_cmd::save_research_to_knowledge,
             commands::list_cowork_tasks,
             commands::create_cowork_task,
             commands::update_cowork_plan,

@@ -1,5 +1,10 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
+  DeepResearchRequest,
+  DeepResearchResult,
+  ResearchEvent,
+  ResearchReport,
+  ResearchStatus,
   UiSettings,
   ApiProviderStatusDto,
   AppInfoDto,
@@ -102,6 +107,28 @@ export async function askLlmStream(
   const channel = new Channel<ChatStreamEvent>();
   channel.onmessage = onEvent;
   return invoke("ask_llm_stream", { req, requestId, onEvent: channel });
+}
+
+/** Deep research (Planner → Workers → Critic → Report) with live progress events. */
+export async function deepResearch(
+  req: DeepResearchRequest,
+  onEvent: (ev: ResearchEvent) => void
+): Promise<DeepResearchResult> {
+  const channel = new Channel<ResearchEvent>();
+  channel.onmessage = onEvent;
+  return invoke<DeepResearchResult>("deep_research", { req, onEvent: channel });
+}
+
+export async function researchStatus(): Promise<ResearchStatus> {
+  return invoke<ResearchStatus>("research_status");
+}
+
+/** Saves a report to the profile's knowledge folder; returns the file path. */
+export async function saveResearchToKnowledge(
+  profile: string,
+  report: ResearchReport
+): Promise<string> {
+  return invoke<string>("save_research_to_knowledge", { profile, report });
 }
 
 export async function cancelStream(requestId: string): Promise<boolean> {

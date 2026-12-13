@@ -891,3 +891,61 @@ export interface CoworkLiveRun {
   /** how the last run ended */
   finishedReason: string | null;
 }
+
+// ---------- Deep research (crates/omegaz-core/src/research/pipeline.rs) ----------
+
+export interface SubQuestion {
+  id: number;
+  question: string;
+  queries: string[];
+}
+
+export interface ReportSource {
+  number: number;
+  url: string;
+  title: string;
+  excerpt: string;
+}
+
+export interface ResearchReport {
+  question: string;
+  /** report Markdown, including a generated "## Sources" section */
+  markdown: string;
+  sub_questions: SubQuestion[];
+  sources: ReportSource[];
+  evidence_count: number;
+  critic_rounds: number;
+  open_gaps: string[];
+  warnings: string[];
+}
+
+export type ResearchEvent =
+  | { kind: "planned"; subQuestions: SubQuestion[] }
+  | { kind: "searching"; subQuestionId: number; query: string }
+  | { kind: "reading"; subQuestionId: number; url: string }
+  | { kind: "extracted"; subQuestionId: number; claims: number }
+  | { kind: "critic"; round: number; gaps: string[] }
+  | { kind: "followUp"; subQuestions: SubQuestion[] }
+  | { kind: "writing" }
+  | { kind: "warning"; message: string };
+
+export interface DeepResearchRequest {
+  profile: string;
+  question: string;
+  providerOverride?: string | null;
+  modelOverride?: string | null;
+}
+
+export interface DeepResearchResult {
+  report: ResearchReport;
+  searchProvider: string;
+  provider: string;
+  model: string;
+  durationMs: number;
+  redactions: number;
+}
+
+export interface ResearchStatus {
+  searchProvider: string | null;
+  problem: string | null;
+}

@@ -2,6 +2,7 @@
 //! web search discovery (`search`), and clean page extraction (`extract`).
 
 pub mod extract;
+pub mod pipeline;
 pub mod search;
 
 use anyhow::{Context, Result, bail};

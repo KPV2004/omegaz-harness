@@ -10,6 +10,7 @@ import { KnowledgeView } from "./components/KnowledgeView";
 import { QuickAskModal } from "./components/QuickAskModal";
 import { SettingsModal } from "./components/SettingsModal";
 import { SettingsView } from "./components/SettingsView";
+import { ResearchView } from "./components/ResearchView";
 import { Sidebar, type WorkspaceView } from "./components/Sidebar";
 import { UsagePanel } from "./components/UsagePanel";
 import { WorkbenchView } from "./components/WorkbenchView";
@@ -1832,6 +1833,8 @@ export function App() {
           />
         ) : activeTab === "workbench" ? (
           <WorkbenchView activeProfile={activeProfile} isTauri={isTauri} />
+        ) : activeTab === "research" ? (
+          <ResearchView profile={selectedProfile} isTauri={isTauri} />
         ) : activeTab === "knowledge" ? (
           <KnowledgeView
             profile={selectedProfile}
