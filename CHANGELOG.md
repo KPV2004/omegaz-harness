@@ -26,6 +26,7 @@ All notable changes to omegaZ. Versions follow [Semantic Versioning](https://sem
 - **The Chat and Cowork column grows with the window** instead of a fixed 780px.
 
 ### Fixed
+- **API keys in `~/.zshrc` now work when omegaZ is opened from Finder or the Dock.** Before, only `PATH` came from the login shell. Now the key variables omegaZ reads are imported too: model API keys, search API keys and any `api_key_env` set in config. Variables already in the environment are left alone.
 - **Agent loop:** a tool called again with the same input is stopped after 2 runs per turn. Tool output over 8k chars is cut to its start and end before the model sees it (the UI still shows all of it).
 
 ## [0.3.0] - 2026-12-13
