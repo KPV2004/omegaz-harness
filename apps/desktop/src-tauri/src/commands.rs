@@ -2088,8 +2088,9 @@ pub async fn prepare_research_prompt(
 pub fn search_repo_files(
     query: String,
     max_results: Option<usize>,
+    workspace: Option<String>,
 ) -> Result<Vec<RepoSearchMatchDto>, String> {
-    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let cwd = chat_workspace_dir(workspace.as_deref())?;
     let matches =
         coding::search_repo(&cwd, &query, max_results.unwrap_or(20)).map_err(|e| e.to_string())?;
     Ok(matches
@@ -2103,15 +2104,39 @@ pub fn search_repo_files(
 }
 
 #[tauri::command]
-pub fn list_workspace_files(query: String, limit: Option<usize>) -> Result<Vec<String>, String> {
-    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+pub fn list_workspace_files(
+    query: String,
+    limit: Option<usize>,
+    workspace: Option<String>,
+) -> Result<Vec<String>, String> {
+    // autocomplete: no usable folder simply means no suggestions
+    let Ok(cwd) = chat_workspace_dir(workspace.as_deref()) else {
+        return Ok(Vec::new());
+    };
     list_workspace_files_in_dir(&cwd, &query, limit.unwrap_or(12))
 }
 
 #[tauri::command]
-pub fn resolve_file_mentions(paths: Vec<String>) -> Result<Vec<FileMentionContextDto>, String> {
-    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+pub fn resolve_file_mentions(
+    paths: Vec<String>,
+    workspace: Option<String>,
+) -> Result<Vec<FileMentionContextDto>, String> {
+    let cwd = chat_workspace_dir(workspace.as_deref())?;
     resolve_file_mentions_in_dir(&cwd, &paths)
+}
+
+/// The folder Chat's file search and @-mentions work in: the chat's workspace when set,
+/// else the process's current folder, but never a too-broad one. An app opened from
+/// Finder runs in `/`, and searching from there would scan the whole disk.
+fn chat_workspace_dir(workspace: Option<&str>) -> Result<PathBuf, String> {
+    if let Some(raw) = workspace.map(str::trim).filter(|w| !w.is_empty()) {
+        return patch::resolve_workspace(raw).map_err(|e| format!("{e:#}"));
+    }
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    if patch::is_too_broad_workspace(&cwd) {
+        return Err("Choose a workspace folder for this chat first (the folder button under the message box).".to_string());
+    }
+    Ok(cwd)
 }
 
 #[tauri::command]
@@ -2568,13 +2593,15 @@ pub async fn create_cowork_task(req: CreateCoworkTaskDto) -> Result<CoworkTask, 
         privacy::redact_secrets(req.constraints.trim());
     let total_redactions = goal_redactions + constraint_redactions;
 
-    let workspace = if req.workspace.trim().is_empty() {
-        std::env::current_dir()
-            .map(|p| p.display().to_string())
-            .unwrap_or_default()
-    } else {
-        req.workspace.trim().to_string()
-    };
+    // No fallback to the process's current folder: an app opened from Finder runs in `/`,
+    // and a task there would try to copy the whole disk into its sandbox.
+    let workspace = req.workspace.trim().to_string();
+    if workspace.is_empty() {
+        return Err("Choose the project folder for this task.".to_string());
+    }
+    if patch::is_too_broad_workspace(Path::new(&workspace)) {
+        return Err(patch::too_broad_workspace_message(Path::new(&workspace)));
+    }
 
     let cwd_path = PathBuf::from(&workspace);
     let cwd_opt = cwd_path.is_dir().then_some(cwd_path.as_path());
@@ -2718,6 +2745,10 @@ pub(crate) async fn execute_cowork_step(
 
     // Sandbox: the agent works on a private copy; changes are reviewed file by file later
     let real_workspace = PathBuf::from(&task.workspace);
+    // tasks created before this check may point at `/` (the folder of an app opened from Finder)
+    if patch::is_too_broad_workspace(&real_workspace) {
+        return emit_err(patch::too_broad_workspace_message(&real_workspace));
+    }
     let sandbox_dir = if task.sandbox_disabled || !real_workspace.is_dir() {
         None
     } else {
@@ -3158,18 +3189,19 @@ fn resolve_workspace_root(cwd: &Path) -> &Path {
 }
 
 #[tauri::command]
+/// A sensible default project folder: the git root around the current folder, when the
+/// app was started from inside a project (`tauri dev`, a terminal). Empty otherwise: an
+/// app opened from Finder runs in `/`, and the home folder is no project either, so the
+/// person picks the folder instead of getting a dangerous default.
 pub fn get_current_workspace() -> Result<String, String> {
-    if let Ok(cwd) = std::env::current_dir() {
-        return Ok(resolve_workspace_root(&cwd).to_string_lossy().into_owned());
+    let Ok(cwd) = std::env::current_dir() else {
+        return Ok(String::new());
+    };
+    let root = resolve_workspace_root(&cwd);
+    if patch::is_too_broad_workspace(&root) {
+        return Ok(String::new());
     }
-    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
-        return Ok(PathBuf::from(home).to_string_lossy().into_owned());
-    }
-    #[cfg(target_os = "windows")]
-    if let Some(home) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
-        return Ok(PathBuf::from(home).to_string_lossy().into_owned());
-    }
-    Err("Unable to determine current workspace directory".to_string())
+    Ok(root.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
@@ -4181,6 +4213,21 @@ require_approval = true
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn chat_file_tools_refuse_too_broad_folders() {
+        assert!(chat_workspace_dir(Some("/")).is_err());
+        let project = unique_temp_dir("chat_ws");
+        std::fs::create_dir_all(&project).unwrap();
+        let resolved = chat_workspace_dir(Some(&project.display().to_string())).unwrap();
+        assert_eq!(resolved, project.canonicalize().unwrap());
+        // autocomplete degrades to no suggestions instead of an error
+        assert_eq!(
+            list_workspace_files("x".into(), None, Some("/".into())).unwrap(),
+            Vec::<String>::new()
+        );
+        let _ = std::fs::remove_dir_all(&project);
     }
 
     #[test]

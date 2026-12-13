@@ -188,6 +188,14 @@ function folderBasename(path: string): string {
   return parts[parts.length - 1] || cleaned;
 }
 
+/** The whole disk, or a top-level folder like /Users: never offered as a project folder.
+ *  Older versions saved "/" here when the app was opened from Finder. */
+function isTooBroadFolder(path: string): boolean {
+  const p = path.trim().replace(/[\\/]+$/, "");
+  if (p === "" || /^[A-Za-z]:$/.test(p)) return true;
+  return p.split(/[\\/]/).filter(Boolean).length <= 1;
+}
+
 function loadRecentWorkspaces(): string[] {
   try {
     const raw = localStorage.getItem(RECENT_WORKSPACES_KEY);
@@ -196,6 +204,7 @@ function loadRecentWorkspaces(): string[] {
     if (!Array.isArray(parsed)) return [];
     return parsed
       .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+      .filter((x) => !isTooBroadFolder(x))
       .slice(0, MAX_RECENT_WORKSPACES);
   } catch {
     return [];
@@ -204,7 +213,7 @@ function loadRecentWorkspaces(): string[] {
 
 function saveRecentWorkspace(path: string, current: string[]): string[] {
   const trimmed = path.trim();
-  if (!trimmed) return current;
+  if (!trimmed || isTooBroadFolder(trimmed)) return current;
   const next = [trimmed, ...current.filter((p) => p !== trimmed)].slice(
     0,
     MAX_RECENT_WORKSPACES
@@ -372,7 +381,7 @@ export function CoworkView({
     let cancelled = false;
     void getCurrentWorkspace()
       .then((cwd) => {
-        if (cancelled || !mountedRef.current || !cwd) return;
+        if (cancelled || !mountedRef.current || !cwd || isTooBroadFolder(cwd)) return;
         setWorkspaceDraft((prev) => prev || cwd);
         setRecentWorkspaces((prev) => saveRecentWorkspace(cwd, prev));
       })

@@ -582,7 +582,7 @@ export function ChatView({
     const query = activeTrigger.query;
     setIsLoadingFiles(true);
     const timer = window.setTimeout(() => {
-      void listWorkspaceFiles(query, 12)
+      void listWorkspaceFiles(query, 12, workspace)
         .then((files) => {
           if (!cancelled) {
             setWorkspaceFiles(files);
@@ -604,7 +604,7 @@ export function ChatView({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [activeTrigger, isTauri]);
+  }, [activeTrigger, isTauri, workspace]);
 
   const suggestions = useMemo<ComposerSuggestion[]>(() => {
     if (!activeTrigger) return [];
