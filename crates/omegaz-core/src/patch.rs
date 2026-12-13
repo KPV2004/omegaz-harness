@@ -61,7 +61,37 @@ pub fn resolve_workspace(raw: &str) -> Result<PathBuf> {
     if !canonical.is_dir() {
         bail!("{} ไม่ใช่โฟลเดอร์", canonical.display());
     }
+    if is_too_broad_workspace(&canonical) {
+        bail!("{}", too_broad_workspace_message(&canonical));
+    }
     Ok(canonical)
+}
+
+/// A folder too broad to be a project: the whole disk (`/`, `C:\\`), a top-level folder
+/// (`/Users`, `/usr`, `/Volumes`…) or the home folder itself. Agents and Cowork sandboxes
+/// must not run there: a sandbox would try to copy everything, and an agent would see it.
+///
+/// An app opened from Finder or the Dock has `/` as its current directory, so any code
+/// falling back to `current_dir()` lands here.
+pub fn is_too_broad_workspace(path: &Path) -> bool {
+    let p = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let Some(parent) = p.parent() else {
+        return true; // the root
+    };
+    if parent.parent().is_none() {
+        return true; // a top-level folder
+    }
+    directories::BaseDirs::new()
+        .map(|b| b.home_dir().to_path_buf())
+        .is_some_and(|home| p == home.canonicalize().unwrap_or(home))
+}
+
+/// Why a folder was refused as a workspace, in words.
+pub fn too_broad_workspace_message(path: &Path) -> String {
+    format!(
+        "\"{}\" is too broad to work in (it is the whole disk, a top-level folder or your home folder). Choose the project's folder.",
+        path.display()
+    )
 }
 
 /// Check, apply, or revert `patch` inside `workspace`.
@@ -206,6 +236,27 @@ pub fn workspace_prompt_with_permissions(workspace: &Path) -> String {
          user denies an action, don't retry it; explain or suggest an alternative instead.",
         workspace.display()
     )
+}
+
+#[cfg(test)]
+mod broad_workspace_tests {
+    use super::*;
+
+    #[test]
+    fn root_top_level_and_home_are_too_broad() {
+        assert!(is_too_broad_workspace(Path::new("/")));
+        assert!(is_too_broad_workspace(Path::new("/usr")));
+        assert!(is_too_broad_workspace(Path::new("/Users")));
+        if let Some(home) = directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf()) {
+            assert!(is_too_broad_workspace(&home));
+            assert!(!is_too_broad_workspace(&home.join("projects/app")));
+        }
+        let project = std::env::temp_dir().join("omegaz-broad-check");
+        std::fs::create_dir_all(&project).unwrap();
+        assert!(!is_too_broad_workspace(&project));
+        assert!(resolve_workspace("/").is_err());
+        assert!(too_broad_workspace_message(Path::new("/")).contains("too broad"));
+    }
 }
 
 #[cfg(test)]
