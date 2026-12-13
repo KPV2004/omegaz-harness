@@ -21,6 +21,7 @@ import {
   updateCoworkPlan,
 } from "../ipc";
 import type {
+  ApiProviderStatusDto,
   CoworkLiveRun,
   CoworkAutonomy,
   CoworkStep,
@@ -36,13 +37,14 @@ import { ActivityLog } from "./ThinkingIndicator";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { CoworkVerification } from "./CoworkVerification";
 import { ModelPicker } from "./ModelPicker";
-import { ProviderIcon } from "./ProviderPicker";
+import { API_PROVIDERS, ProviderIcon, ProviderPicker } from "./ProviderPicker";
 import { useFloatingMenu } from "./useFloatingMenu";
 
 interface CoworkViewProps {
   activeProfile: ProfileSummaryDto | null;
   workspace: string | null;
   providers: DetectedCliProvider[];
+  apiProviders: ApiProviderStatusDto[];
   isTauri: boolean;
   tasks: CoworkTask[];
   activeTaskId: string | null;
@@ -62,13 +64,6 @@ interface CoworkViewProps {
 
 const RECENT_WORKSPACES_KEY = "omegaz.recentWorkspaces";
 const MAX_RECENT_WORKSPACES = 5;
-
-const CLI_PROVIDERS = [
-  { id: "agy-cli", label: "Antigravity" },
-  { id: "claude-code", label: "Claude Code" },
-  { id: "gemini-cli", label: "Gemini CLI" },
-  { id: "opencode", label: "OpenCode" },
-] as const;
 
 const AUTONOMY_OPTIONS: {
   id: CoworkAutonomy;
@@ -277,6 +272,7 @@ export function CoworkView({
   activeProfile,
   workspace,
   providers,
+  apiProviders,
   isTauri,
   tasks,
   activeTaskId,
@@ -305,13 +301,9 @@ export function CoworkView({
   );
   const [constraintsDraft, setConstraintsDraft] = useState("");
   const [showRules, setShowRules] = useState(false);
-  const [providerDraft, setProviderDraft] = useState<string>(() => {
-    const profileProv = activeProfile?.provider;
-    if (profileProv && CLI_PROVIDERS.some((p) => p.id === profileProv)) {
-      return profileProv;
-    }
-    return "agy-cli";
-  });
+  const [providerDraft, setProviderDraft] = useState<string>(
+    () => activeProfile?.provider || "agy-cli"
+  );
   const [coworkModels, setCoworkModels] = useState<string[]>(["auto"]);
   const [modelDraft, setModelDraft] = useState<string>("auto");
   const [effortDraft, setEffortDraft] = useState<string | null>(null);
@@ -393,11 +385,10 @@ export function CoworkView({
     };
   }, [isTauri, workspace]);
 
-  // Keep default CLI provider aligned when activeProfile loads
+  // Keep default provider aligned when activeProfile loads or switches
   useEffect(() => {
-    const profileProv = activeProfile?.provider;
-    if (profileProv && CLI_PROVIDERS.some((p) => p.id === profileProv)) {
-      setProviderDraft(profileProv);
+    if (activeProfile?.provider) {
+      setProviderDraft(activeProfile.provider);
     }
   }, [activeProfile?.provider]);
 
@@ -461,13 +452,11 @@ export function CoworkView({
     setDrawerOpen(false);
   }, [activeTaskId]);
 
-  const installedProviderSet = useMemo(() => {
-    const set = new Set<string>();
-    for (const p of providers) {
-      if (p.installed) set.add(p.id);
-    }
-    return set;
-  }, [providers]);
+  const providerLabel = (providerId: string) =>
+    providers.find((p) => p.id === providerId)?.display_name ??
+    apiProviders.find((a) => a.id === providerId)?.label ??
+    API_PROVIDERS.find((a) => a.id === providerId)?.label ??
+    providerId;
 
   /** `fallback` = whether the step is open when the user hasn't toggled it */
   const toggleStepExpanded = (stepId: string, fallback = false) => {
@@ -1065,28 +1054,15 @@ export function CoworkView({
                   )}
                 </div>
 
-                {/* Compact CLI Provider Pill */}
-                <label className="cw-pill-select" title="CLI Agent Provider">
-                  <ProviderIcon providerId={providerDraft} size={13} />
-                  <select
-                    className="cw-native-select"
-                    value={providerDraft}
-                    onChange={(e) => setProviderDraft(e.target.value)}
-                    disabled={!isTauri || isGeneratingPlan}
-                    aria-label="CLI Agent Provider"
-                  >
-                    {CLI_PROVIDERS.map((p) => {
-                      const installed = installedProviderSet.has(p.id);
-                      return (
-                        <option key={p.id} value={p.id}>
-                          {p.label}
-                          {installed ? "" : " (not found)"}
-                        </option>
-                      );
-                    })}
-                  </select>
-                  <Icon name="chevron-down" size={11} />
-                </label>
+                {/* Provider Picker (same component & provider list as Chat) */}
+                <ProviderPicker
+                  providers={providers}
+                  apiProviders={apiProviders}
+                  activeProfile={activeProfile}
+                  value={providerDraft}
+                  disabled={!isTauri || isGeneratingPlan}
+                  onChange={setProviderDraft}
+                />
 
                 {/* Per-Provider Model & Thinking Effort Picker */}
                 <ModelPicker
@@ -1327,8 +1303,7 @@ export function CoworkView({
                   </button>
                   <span className="cw-meta-chip is-static">
                     <ProviderIcon providerId={activeTask.provider} size={12} />
-                    {CLI_PROVIDERS.find((p) => p.id === activeTask.provider)?.label ??
-                      activeTask.provider}
+                    {providerLabel(activeTask.provider)}
                   </span>
                   <span
                     className="cw-meta-chip is-static"
