@@ -12,8 +12,8 @@ pub mod registry;
 pub mod source;
 
 pub use install::{
-    BuildIo, PreparedInstall, finish_install, finish_install_with, prepare_install, set_tool_trust,
-    uninstall_mod,
+    BuildIo, PreparedInstall, UpdateChanges, finish_install, finish_install_with, prepare_install,
+    set_tool_ask, set_tool_trust, uninstall_mod,
 };
 pub use source::ModSourceSpec;
 

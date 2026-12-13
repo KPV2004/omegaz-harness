@@ -43,15 +43,21 @@ import {
   searchRepoFiles,
   searchSessions,
   setActiveTheme,
+  setUiSettings as saveUiSettings,
   sqlCheck,
   suggestLearnings,
 } from "./ipc";
 import {
   applyThemeToDocument,
+  applyUiScale,
   DEFAULT_THEME_ID,
   FALLBACK_THEMES,
+  resolveThemeId,
 } from "./theme";
+import { prefersDark, SYSTEM_DARK_QUERY, useMediaQuery } from "./useMediaQuery";
+import { DEFAULT_UI_SETTINGS } from "./types";
 import type {
+  UiSettings,
   ApiProviderStatusDto,
   AppInfoDto,
   ChatMessageDto,
@@ -133,6 +139,12 @@ export function App() {
 
   const [activeTab, setActiveTab] = useState<WorkspaceView>("chat");
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  // unsaved edits inside Settings (config draft or theme preview): closing asks first
+  const [settingsDirty, setSettingsDirty] = useState(false);
+  // bumped by ⌘, while Settings is open, so the shortcut closes through the same guard
+  const [settingsCloseRequest, setSettingsCloseRequest] = useState(0);
+  const isSettingsOpenRef = useRef(false);
+  isSettingsOpenRef.current = isSettingsOpen;
   const [isQuickAskOpen, setIsQuickAskOpen] = useState(false);
   const [appInfo, setAppInfo] = useState<AppInfoDto | null>(null);
   const [providers, setProviders] = useState<DetectedCliProvider[]>([]);
@@ -140,6 +152,13 @@ export function App() {
   const [mods, setMods] = useState<ModSummaryDto[]>([]);
   const [themes, setThemes] = useState<ThemeDefinition[]>(FALLBACK_THEMES);
   const [activeThemeId, setActiveThemeId] = useState<string>(DEFAULT_THEME_ID);
+  // config `theme` (the manual choice) and `[ui]`; with follow_system_theme on, the
+  // shown theme comes from ui.light_theme / ui.dark_theme instead
+  const [savedThemeId, setSavedThemeId] = useState<string>(DEFAULT_THEME_ID);
+  const [uiSettings, setUiSettingsState] = useState<UiSettings>(DEFAULT_UI_SETTINGS);
+  const systemDark = useMediaQuery(SYSTEM_DARK_QUERY);
+  const themeStateRef = useRef({ themes, savedThemeId, uiSettings, activeThemeId });
+  themeStateRef.current = { themes, savedThemeId, uiSettings, activeThemeId };
 
   const [selectedProfile, setSelectedProfile] = useState<string | null>(null);
   // workspace folder per profile (kept on this machine only)
@@ -293,7 +312,10 @@ export function App() {
         loadedThemes.length > 0 ? loadedThemes : FALLBACK_THEMES;
       setThemes(effectiveThemes);
 
-      const desiredThemeId = cfg?.theme || DEFAULT_THEME_ID;
+      const loadedUi: UiSettings = { ...DEFAULT_UI_SETTINGS, ...(cfg?.ui ?? {}) };
+      setUiSettingsState(loadedUi);
+      setSavedThemeId(cfg?.theme || DEFAULT_THEME_ID);
+      const desiredThemeId = resolveThemeId(cfg?.theme || DEFAULT_THEME_ID, loadedUi, prefersDark());
       const matchedTheme =
         effectiveThemes.find((t) => t.id === desiredThemeId) ??
         effectiveThemes.find((t) => t.id === DEFAULT_THEME_ID) ??
@@ -767,7 +789,10 @@ export function App() {
       const effectiveThemes =
         loadedThemes.length > 0 ? loadedThemes : FALLBACK_THEMES;
       setThemes(effectiveThemes);
-      const desiredThemeId = cfg?.theme || DEFAULT_THEME_ID;
+      const loadedUi: UiSettings = { ...DEFAULT_UI_SETTINGS, ...(cfg?.ui ?? {}) };
+      setUiSettingsState(loadedUi);
+      setSavedThemeId(cfg?.theme || DEFAULT_THEME_ID);
+      const desiredThemeId = resolveThemeId(cfg?.theme || DEFAULT_THEME_ID, loadedUi, prefersDark());
       const matchedTheme =
         effectiveThemes.find((t) => t.id === desiredThemeId) ??
         effectiveThemes[0];
@@ -1373,22 +1398,82 @@ export function App() {
     setEffortOverride(null);
   };
 
-  const handleSelectTheme = useCallback(
-    async (theme: ThemeDefinition) => {
-      setActiveThemeId(theme.id);
-      applyThemeToDocument(theme);
+  const handleUiSettingsChange = useCallback(
+    async (next: UiSettings) => {
+      setUiSettingsState(next);
       if (!isTauri) return;
       try {
-        const updatedCfg = await setActiveTheme(theme.id);
-        if (updatedCfg.theme) {
-          setActiveThemeId(updatedCfg.theme);
-        }
+        const updatedCfg = await saveUiSettings(next);
+        if (updatedCfg.ui) setUiSettingsState({ ...DEFAULT_UI_SETTINGS, ...updatedCfg.ui });
       } catch (err) {
         setLoadError(formatIpcError(err));
       }
     },
     [isTauri]
   );
+
+  const handleSelectTheme = useCallback(
+    async (theme: ThemeDefinition) => {
+      const { uiSettings: ui } = themeStateRef.current;
+      if (ui.follow_system_theme) {
+        // following the OS: a light theme fills the light slot, a dark one the dark slot
+        const slot = theme.mode === "light" ? "light_theme" : "dark_theme";
+        // shown right away only when it matches the current OS appearance
+        if ((theme.mode === "light") === !prefersDark()) {
+          setActiveThemeId(theme.id);
+          applyThemeToDocument(theme);
+        }
+        await handleUiSettingsChange({ ...ui, [slot]: theme.id });
+        return;
+      }
+      setActiveThemeId(theme.id);
+      setSavedThemeId(theme.id);
+      applyThemeToDocument(theme);
+      if (!isTauri) return;
+      try {
+        const updatedCfg = await setActiveTheme(theme.id);
+        if (updatedCfg.theme) {
+          setActiveThemeId(updatedCfg.theme);
+          setSavedThemeId(updatedCfg.theme);
+        }
+      } catch (err) {
+        setLoadError(formatIpcError(err));
+      }
+    },
+    [isTauri, handleUiSettingsChange]
+  );
+
+  // Follow-system on/off, the OS switching appearance, or a new light/dark pick: show the
+  // theme that now applies. Reads the rest from a ref so a Settings preview isn't clobbered
+  // by unrelated re-renders.
+  useEffect(() => {
+    const { themes: list, savedThemeId: saved, uiSettings: ui, activeThemeId: shown } =
+      themeStateRef.current;
+    const wantedId = resolveThemeId(saved, ui, systemDark);
+    if (wantedId === shown) return;
+    const wanted = list.find((t) => t.id === wantedId);
+    if (!wanted) return;
+    setActiveThemeId(wanted.id);
+    applyThemeToDocument(wanted);
+  }, [
+    systemDark,
+    uiSettings.follow_system_theme,
+    uiSettings.light_theme,
+    uiSettings.dark_theme,
+  ]);
+
+  useEffect(() => {
+    void applyUiScale(uiSettings.ui_scale, isTauri);
+  }, [uiSettings.ui_scale, isTauri]);
+
+  // Closing Settings drops any unsaved theme preview: the app goes back to the saved theme
+  // instead of looking customised until the next launch.
+  const closeSettings = useCallback(() => {
+    setIsSettingsOpen(false);
+    setSettingsDirty(false);
+    const saved = themes.find((t) => t.id === activeThemeId);
+    if (saved) applyThemeToDocument(saved);
+  }, [themes, activeThemeId]);
 
   const handleThemesUpdated = useCallback(
     (nextThemes: ThemeDefinition[], nextActiveId?: string) => {
@@ -1437,7 +1522,11 @@ export function App() {
       }
       if ((event.metaKey || event.ctrlKey) && event.key === ",") {
         event.preventDefault();
-        setIsSettingsOpen((prev) => !prev);
+        if (isSettingsOpenRef.current) {
+          setSettingsCloseRequest((n) => n + 1);
+        } else {
+          setIsSettingsOpen(true);
+        }
       } else if (
         (event.metaKey || event.ctrlKey) &&
         event.key.toLowerCase() === "k"
@@ -1777,7 +1866,9 @@ export function App() {
 
       <SettingsModal
         isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
+        onClose={closeSettings}
+        hasUnsavedChanges={settingsDirty}
+        closeRequest={settingsCloseRequest}
       >
         <SettingsView
           isTauri={isTauri}
@@ -1787,6 +1878,10 @@ export function App() {
           activeThemeId={activeThemeId}
           onSelectTheme={(theme) => void handleSelectTheme(theme)}
           onThemesUpdated={handleThemesUpdated}
+          onDirtyChange={setSettingsDirty}
+          uiSettings={uiSettings}
+          systemDark={systemDark}
+          onUiSettingsChange={(next) => void handleUiSettingsChange(next)}
           onSaved={(info) => {
             setAppInfo(info);
             void loadWorkspaceData();

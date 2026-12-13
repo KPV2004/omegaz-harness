@@ -217,6 +217,8 @@ pub enum ChatStreamEvent {
         input: serde_json::Value,
         /// label for "always allow", or None when it can't be generalised safely
         always_label: Option<String>,
+        /// what "always allow" would remember, shown under the buttons
+        always_scope: Option<String>,
     },
     /// A tool use allowed automatically by a saved "always allow" rule
     PermissionAuto {
@@ -386,6 +388,7 @@ pub enum CoworkStepEvent {
         description: Option<String>,
         input: serde_json::Value,
         always_label: Option<String>,
+        always_scope: Option<String>,
     },
     PermissionAuto {
         tool: String,
@@ -410,6 +413,7 @@ impl From<crate::permissions::PermissionEvent> for ChatStreamEvent {
                 description,
                 input,
                 always_label,
+                always_scope,
             } => ChatStreamEvent::PermissionRequest {
                 id,
                 provider,
@@ -418,6 +422,7 @@ impl From<crate::permissions::PermissionEvent> for ChatStreamEvent {
                 description,
                 input,
                 always_label,
+                always_scope,
             },
             P::Auto { tool, detail } => ChatStreamEvent::PermissionAuto { tool, detail },
         }
@@ -436,6 +441,7 @@ impl From<crate::permissions::PermissionEvent> for CoworkStepEvent {
                 description,
                 input,
                 always_label,
+                always_scope,
             } => CoworkStepEvent::PermissionRequest {
                 id,
                 provider,
@@ -444,6 +450,7 @@ impl From<crate::permissions::PermissionEvent> for CoworkStepEvent {
                 description,
                 input,
                 always_label,
+                always_scope,
             },
             P::Auto { tool, detail } => CoworkStepEvent::PermissionAuto { tool, detail },
         }
@@ -590,8 +597,44 @@ fn list_api_provider_status_in_home(home: &Path) -> Result<Vec<ApiProviderStatus
 }
 
 fn save_config_in_home(home: &Path, cfg: &Config) -> Result<AppInfoDto, String> {
-    config::save_config(home, cfg).map_err(|e| e.to_string())?;
+    let mut cfg = cfg.clone();
+    // `theme` and `[ui]` are saved the moment they change (set_active_theme /
+    // set_ui_settings). The Settings draft may hold older copies, so keep what is on disk.
+    if home.join("config.toml").exists()
+        && let Ok(on_disk) = config::load_config(home)
+    {
+        cfg.theme = on_disk.theme;
+        cfg.ui = on_disk.ui;
+    }
+    // a profile added in Settings needs its knowledge folder
+    for profile in cfg.profiles.values() {
+        let dir = home.join(&profile.knowledge_dir);
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("failed to create {}: {e}", dir.display()))?;
+    }
+    config::save_config(home, &cfg).map_err(|e| e.to_string())?;
     build_app_info(home)
+}
+
+fn set_ui_settings_in_home(home: &Path, ui: config::UiSettings) -> Result<Config, String> {
+    let mut cfg = load_config_or_default(home)?;
+    cfg.ui = ui.normalized();
+    for id in [&mut cfg.ui.light_theme, &mut cfg.ui.dark_theme] {
+        *id = themes::sanitize_theme_id(id);
+    }
+    config::save_config(home, &cfg).map_err(|e| e.to_string())?;
+    Ok(cfg)
+}
+
+/// Deletes a built-in theme's file so the shipped version comes back.
+fn reset_theme_in_home(home: &Path, id: &str) -> Result<Vec<ThemeDefinition>, String> {
+    let sanitized = themes::sanitize_theme_id(id);
+    if !themes::builtin_theme_ids().contains(&sanitized) {
+        return Err(format!(
+            "'{sanitized}' is not a built-in theme, so there is nothing to reset to"
+        ));
+    }
+    delete_theme_in_home(home, &sanitized)
 }
 
 fn list_themes_in_home(home: &Path) -> Result<Vec<ThemeDefinition>, String> {
@@ -2243,6 +2286,23 @@ pub fn set_active_theme(id: String) -> Result<Config, String> {
     set_active_theme_in_home(&home, &id)
 }
 
+#[tauri::command]
+pub fn set_ui_settings(ui: config::UiSettings) -> Result<Config, String> {
+    let home = config::omegaz_home().map_err(|e| e.to_string())?;
+    set_ui_settings_in_home(&home, ui)
+}
+
+#[tauri::command]
+pub fn builtin_theme_ids() -> Vec<String> {
+    themes::builtin_theme_ids()
+}
+
+#[tauri::command]
+pub fn reset_theme(id: String) -> Result<Vec<ThemeDefinition>, String> {
+    let home = config::omegaz_home().map_err(|e| e.to_string())?;
+    reset_theme_in_home(&home, &id)
+}
+
 // ---------- Cowork Mode (Phase 1) ----------
 
 pub(crate) fn now_unix_secs() -> i64 {
@@ -2338,10 +2398,13 @@ fn update_cowork_plan_in_home(
     task_id: &str,
     steps: Vec<String>,
 ) -> Result<CoworkTask, String> {
+    // step titles go into every step prompt, so they get the same secret redaction as the
+    // goal, rules and guidance
     let cleaned: Vec<String> = steps
         .into_iter()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
+        .map(|s| privacy::redact_secrets(&s).0)
         .collect();
     if cleaned.is_empty() {
         return Err("Plan must contain at least one step".to_string());
@@ -2949,6 +3012,62 @@ mod tests {
             .expect("system time")
             .as_nanos();
         std::env::temp_dir().join(format!("omegaz_desktop_test_{label}_{nanos}"))
+    }
+
+    #[test]
+    fn save_config_keeps_theme_and_ui_from_disk_and_creates_knowledge_dirs() {
+        let home = unique_temp_dir("save_keeps_ui");
+        let mut on_disk = Config::default_template();
+        on_disk.theme = "paper-light".into();
+        on_disk.ui.ui_scale = 125;
+        config::save_config(&home, &on_disk).unwrap();
+
+        // a stale Settings draft, plus a profile added in the UI
+        let mut draft = Config::default_template();
+        let mut added = draft.profiles["personal"].clone();
+        added.knowledge_dir = "profiles/side/knowledge".into();
+        draft.profiles.insert("side".into(), added);
+        save_config_in_home(&home, &draft).unwrap();
+
+        let saved = config::load_config(&home).unwrap();
+        assert_eq!(saved.theme, "paper-light");
+        assert_eq!(saved.ui.ui_scale, 125);
+        assert!(saved.profiles.contains_key("side"));
+        assert!(home.join("profiles/side/knowledge").is_dir());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn reset_theme_only_accepts_builtins_and_restores_them() {
+        let home = unique_temp_dir("reset_theme");
+        let themes_dir = home.join("themes");
+        let mut edited = themes::builtin_themes()
+            .into_iter()
+            .find(|t| t.id == "obsidian-dark")
+            .unwrap();
+        edited.tokens.accent = "#ff0000".into();
+        themes::save_theme(&themes_dir, &edited).unwrap();
+
+        let restored = reset_theme_in_home(&home, "obsidian-dark").unwrap();
+        let obsidian = restored.iter().find(|t| t.id == "obsidian-dark").unwrap();
+        assert_ne!(obsidian.tokens.accent, "#ff0000");
+        assert!(reset_theme_in_home(&home, "my-custom").is_err());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn set_ui_settings_normalizes_scale_and_theme_ids() {
+        let home = unique_temp_dir("set_ui");
+        config::save_config(&home, &Config::default_template()).unwrap();
+        let ui = config::UiSettings {
+            ui_scale: 113,
+            light_theme: "Paper Light".into(),
+            ..config::UiSettings::default()
+        };
+        let cfg = set_ui_settings_in_home(&home, ui).unwrap();
+        assert_eq!(cfg.ui.ui_scale, 110);
+        assert_eq!(cfg.ui.light_theme, "paper-light");
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
@@ -3605,6 +3724,36 @@ require_approval = true
 
         let err = update_cowork_plan_in_home(&dir, &seeded.id, vec!["   ".to_string()]);
         assert!(err.is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cowork_update_plan_redacts_secrets_in_step_titles() {
+        let dir = unique_temp_dir("cowork_plan_redact");
+        config::init_config(&dir).expect("init_config");
+        let seeded = seed_cowork_task(&dir, "cowork-plan-redact", "personal");
+
+        let updated = update_cowork_plan_in_home(
+            &dir,
+            &seeded.id,
+            vec![
+                "Call the API with sk-ant-abcdefghijklmnopqrstuvwxyz".to_string(),
+                "Log in with password=hunter2hunter2".to_string(),
+            ],
+        )
+        .expect("update_cowork_plan_in_home");
+
+        let titles: Vec<&str> = updated.plan.iter().map(|s| s.title.as_str()).collect();
+        assert!(
+            titles
+                .iter()
+                .all(|t| !t.contains("abcdefghijklmnop") && !t.contains("hunter2"))
+        );
+        assert!(titles.iter().all(|t| t.contains("[REDACTED]")));
+        // what is stored is what later step prompts are built from
+        let prompt = cowork::build_step_prompt(&updated, 0);
+        assert!(!prompt.contains("abcdefghijklmnop"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   coworkAcceptFile,
   coworkChanges,
@@ -18,6 +18,9 @@ type RowState =
 
 /** New files that are deliverables (reports, data, notes) rather than code */
 const OUTPUT_EXT = /\.(md|markdown|txt|csv|tsv|json|html?|pdf|png|jpe?g|svg|gif|xlsx|docx|pptx|ipynb)$/i;
+
+/** How long a per-file Discard can still be undone before it really runs */
+const DISCARD_UNDO_MS = 5000;
 
 const KIND_LABEL: Record<SandboxFileChange["kind"], string> = {
   added: "New",
@@ -53,6 +56,9 @@ export function CoworkChanges({
   const [bulk, setBulk] = useState(false);
   // while the agent works the list is folded into one line
   const [expanded, setExpanded] = useState(!live);
+  // per-file Discard waits DISCARD_UNDO_MS so a misclick next to Apply can be undone
+  const [discarding, setDiscarding] = useState<Record<string, true>>({});
+  const discardTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
   const load = useCallback(async () => {
     if (!isTauri || !task.sandbox) return;
@@ -106,10 +112,44 @@ export function CoworkChanges({
     }
   };
 
+  const clearDiscard = (path: string) => {
+    const timer = discardTimers.current.get(path);
+    if (timer !== undefined) clearTimeout(timer);
+    discardTimers.current.delete(path);
+    setDiscarding((prev) => {
+      const next = { ...prev };
+      delete next[path];
+      return next;
+    });
+  };
+
+  const scheduleDiscard = (path: string) => {
+    setDiscarding((prev) => ({ ...prev, [path]: true }));
+    discardTimers.current.set(
+      path,
+      setTimeout(() => {
+        clearDiscard(path);
+        void reject(path);
+      }, DISCARD_UNDO_MS)
+    );
+  };
+
+  // Switching task or closing the panel cancels pending discards: the file stays for
+  // review, which loses nothing (firing them would write into another task's list).
+  useEffect(() => {
+    const timers = discardTimers.current;
+    return () => {
+      for (const t of timers.values()) clearTimeout(t);
+      timers.clear();
+      setDiscarding({});
+    };
+  }, [task.id]);
+
   const acceptAll = async () => {
     setBulk(true);
-    // one at a time: a conflict stops only that file
+    // one at a time: a conflict stops only that file; files waiting to be discarded are skipped
     for (const f of files ?? []) {
+      if (discarding[f.path]) continue;
       await accept(f.path);
     }
     setBulk(false);
@@ -117,6 +157,7 @@ export function CoworkChanges({
 
   const rejectAll = async () => {
     if (!window.confirm(`Discard all ${files?.length ?? 0} changes? This can't be undone.`)) return;
+    for (const path of discardTimers.current.keys()) clearDiscard(path);
     setBulk(true);
     for (const f of files ?? []) {
       await reject(f.path);
@@ -250,6 +291,7 @@ export function CoworkChanges({
             const state = rows[f.path] ?? { kind: "idle" };
             const busy = state.kind === "busy" || bulk;
             const isOpen = open[f.path] ?? false;
+            const isDiscarding = Boolean(discarding[f.path]);
             return (
               <li key={f.path} className={`cwc-file is-${f.kind}`}>
                 <div className="cwc-row">
@@ -271,14 +313,30 @@ export function CoworkChanges({
                       </>
                     )}
                   </button>
-                  {!live && (
+                  {!live && isDiscarding && (
+                  <div className="cwc-row-actions">
+                    <span className="cwc-muted" role="status">
+                      Discarding…
+                    </span>
+                    <button
+                      type="button"
+                      className="cwc-row-btn is-primary"
+                      autoFocus
+                      onClick={() => clearDiscard(f.path)}
+                      title="Keep this change for review"
+                    >
+                      Undo
+                    </button>
+                  </div>
+                  )}
+                  {!live && !isDiscarding && (
                   <div className="cwc-row-actions">
                     <button
                       type="button"
                       className="cwc-row-btn"
                       disabled={busy}
-                      onClick={() => void reject(f.path)}
-                      title="Throw this change away"
+                      onClick={() => scheduleDiscard(f.path)}
+                      title="Throw this change away (you can undo for a few seconds)"
                     >
                       Discard
                     </button>

@@ -1,4 +1,4 @@
-import type { ThemeDefinition } from "./types";
+import type { ThemeDefinition, UiSettings } from "./types";
 
 export const DEFAULT_THEME_ID = "obsidian-dark";
 
@@ -16,7 +16,7 @@ export const FALLBACK_THEMES: ThemeDefinition[] = [
       bg_hover: "#1e2228",
       text_primary: "#eceef1",
       text_secondary: "#9aa2b0",
-      text_muted: "#68707e",
+      text_muted: "#828995",
       border_subtle: "#22262d",
       border_default: "#2b3038",
       accent: "#8fa8c8",
@@ -48,7 +48,7 @@ export const FALLBACK_THEMES: ThemeDefinition[] = [
       bg_hover: "#e7e4dc",
       text_primary: "#1c1b18",
       text_secondary: "#524f47",
-      text_muted: "#7c776b",
+      text_muted: "#6a665b",
       border_subtle: "#e3dfd5",
       border_default: "#cfc9bc",
       accent: "#2f5d8a",
@@ -80,7 +80,7 @@ export const FALLBACK_THEMES: ThemeDefinition[] = [
       bg_hover: "#1c2640",
       text_primary: "#eef2ff",
       text_secondary: "#a5b4cf",
-      text_muted: "#6d7d9c",
+      text_muted: "#808fab",
       border_subtle: "#222d47",
       border_default: "#2e3c5e",
       accent: "#818cf8",
@@ -266,4 +266,58 @@ export function applyThemeToDocument(theme: ThemeDefinition): void {
   root.dataset.glassMode = isGlass ? "true" : "false";
   root.dataset.hasBgImage = bgRaw.length > 0 ? "true" : "false";
   root.style.colorScheme = normalizedMode;
+}
+
+/** Which theme to show: the chosen one, or the light/dark pair when following the OS. */
+export function resolveThemeId(
+  savedThemeId: string,
+  ui: Pick<UiSettings, "follow_system_theme" | "light_theme" | "dark_theme">,
+  systemDark: boolean
+): string {
+  if (!ui.follow_system_theme) return savedThemeId;
+  return systemDark ? ui.dark_theme : ui.light_theme;
+}
+
+/**
+ * Interface zoom. In the desktop app this is the webview's own zoom (layout, hit-testing
+ * and floating menus all stay correct); in a plain browser preview it falls back to CSS zoom.
+ */
+export async function applyUiScale(percent: number, isTauri: boolean): Promise<void> {
+  const factor = Math.min(2, Math.max(0.5, percent / 100));
+  if (isTauri) {
+    try {
+      const { getCurrentWebview } = await import("@tauri-apps/api/webview");
+      await getCurrentWebview().setZoom(factor);
+      document.documentElement.style.removeProperty("zoom");
+      return;
+    } catch {
+      // fall through to CSS zoom
+    }
+  }
+  document.documentElement.style.setProperty("zoom", factor === 1 ? "" : String(factor));
+}
+
+function parseHex(color: string): [number, number, number] | null {
+  const m = color.trim().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (!m) return null;
+  const hex = m[1].length === 3 ? m[1].replace(/./g, (c) => c + c) : m[1];
+  return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
+}
+
+function luminance([r, g, b]: [number, number, number]): number {
+  const lin = (v: number) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+/** WCAG contrast ratio of two hex colors, or null when either isn't a plain hex color. */
+export function contrastRatio(a: string, b: string): number | null {
+  const ca = parseHex(a);
+  const cb = parseHex(b);
+  if (!ca || !cb) return null;
+  const la = luminance(ca);
+  const lb = luminance(cb);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
 }

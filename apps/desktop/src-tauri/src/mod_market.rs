@@ -48,6 +48,19 @@ pub struct InstallPreviewDto {
     /// profile ที่แนะนำให้เปิด (ไม่รวม strict) — `None` = คงค่าเดิม (update)
     pub suggested_profiles: Option<Vec<String>>,
     pub strict_profiles: Vec<String>,
+    /// update only: what differs from the installed copy
+    pub changes: Option<UpdateChangesDto>,
+    /// update only: the diff between the installed and the new commit on the git host
+    pub compare_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateChangesDto {
+    pub new_build_steps: Vec<String>,
+    pub added_tools: Vec<String>,
+    pub changed_tools: Vec<String>,
+    pub removed_tools: Vec<String>,
+    pub revoked_trust: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -58,6 +71,8 @@ pub struct ManagedToolDto {
     pub require_approval: bool,
     /// ผู้ใช้อนุญาตให้รันโดยไม่ต้องถาม (เฉพาะ mod จาก git)
     pub trusted: bool,
+    /// local / link mods: the user forced "ask first" over the manifest
+    pub asked: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -245,6 +260,19 @@ fn preview_dto(
         warnings: mods::manifest::warnings(man),
         suggested_profiles,
         strict_profiles,
+        changes: p.update_changes().map(|c| UpdateChangesDto {
+            new_build_steps: c.new_build_steps,
+            added_tools: c.added_tools,
+            changed_tools: c.changed_tools,
+            removed_tools: c.removed_tools,
+            revoked_trust: c.revoked_trust,
+        }),
+        compare_url: p
+            .previous
+            .as_ref()
+            .and_then(|e| e.commit.as_deref())
+            .filter(|old| *old != p.commit)
+            .map(|old| format!("{}/compare/{old}...{}", p.spec.clone_url(), p.commit)),
     }
 }
 
@@ -296,6 +324,7 @@ fn list_managed(home: &std::path::Path) -> Result<ManagedModsDto, String> {
         .map(|m| {
             let entry = state.mods.get(m.id());
             let granted = entry.map(|e| e.granted_tools.clone()).unwrap_or_default();
+            let asked = entry.map(|e| e.asked_tools.clone()).unwrap_or_default();
             let root = m.loaded.root_dir.display().to_string();
             let man = &m.loaded.manifest;
             ManagedModDto {
@@ -330,6 +359,7 @@ fn list_managed(home: &std::path::Path) -> Result<ManagedModsDto, String> {
                                 .join(" "),
                             require_approval: t.require_approval,
                             trusted: m.source == ModSource::Github && granted.contains(&t.name),
+                            asked: m.source != ModSource::Github && asked.contains(&t.name),
                         }
                     })
                     .collect(),
@@ -387,6 +417,27 @@ pub fn mod_set_enabled(
 pub fn mod_set_tool_trust(id: String, tool: String, trusted: bool) -> Result<(), String> {
     mods::set_tool_trust(&home()?, &id, &tool, trusted)
         .map(|_| ())
+        .map_err(err)
+}
+
+/// Linked / local mods: force a tool to ask first (or go back to its manifest).
+#[tauri::command]
+pub fn mod_set_tool_ask(id: String, tool: String, ask: bool) -> Result<(), String> {
+    mods::set_tool_ask(&home()?, &id, &tool, ask)
+        .map(|_| ())
+        .map_err(err)
+}
+
+/// Link a mod folder on this computer (the UI side of `omegaz mod link <path>`).
+/// It starts with every profile allowed, like the CLI.
+#[tauri::command]
+pub fn mod_link(path: String) -> Result<String, String> {
+    let dir = PathBuf::from(path.trim());
+    if !dir.is_dir() {
+        return Err(format!("{} is not a folder", dir.display()));
+    }
+    mods::link_mod(&home()?, &dir, Vec::new())
+        .map(|entry| entry.id().to_string())
         .map_err(err)
 }
 

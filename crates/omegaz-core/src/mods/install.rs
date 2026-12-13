@@ -260,6 +260,7 @@ pub fn finish_install_with(
         git_ref: prepared.spec.git_ref.clone(),
         commit: Some(prepared.commit.clone()),
         granted_tools,
+        asked_tools: Vec::new(),
     };
     state.mods.insert(id.clone(), entry);
     state.save(&home)?;
@@ -280,29 +281,110 @@ pub fn finish_install_with(
         .with_context(|| format!("ติดตั้ง '{id}' แล้วแต่โหลดไม่ขึ้น — ดู `omegaz mod list`"))
 }
 
+/// คำสั่งของ tool เทียบข้ามเวอร์ชันได้ (ตัดพาธ root ของ mod ออก)
+fn tool_signature(m: &LoadedMod, t: &ModToolSpec) -> (String, Vec<String>) {
+    let root = m.root_dir.display().to_string();
+    let cmd = t
+        .command
+        .strip_prefix(&root)
+        .unwrap_or(&t.command)
+        .to_string();
+    (cmd, t.args.clone())
+}
+
 /// เก็บสิทธิ์ "trust" เดิมไว้เฉพาะ tool ที่คำสั่งไม่เปลี่ยน — ถ้าคำสั่งเปลี่ยนต้องขอใหม่
 fn carry_over_grants(prev: &InstalledEntry, new_mod: &LoadedMod) -> Vec<String> {
     let Some(old_mod) = prev.path.as_deref().and_then(|p| load_single_mod(p).ok()) else {
         return Vec::new();
-    };
-    let rel = |m: &LoadedMod, t: &ModToolSpec| {
-        let root = m.root_dir.display().to_string();
-        let cmd = t
-            .command
-            .strip_prefix(&root)
-            .unwrap_or(&t.command)
-            .to_string();
-        (cmd, t.args.clone())
     };
     prev.granted_tools
         .iter()
         .filter(|name| {
             let old = old_mod.manifest.tools.iter().find(|t| &&t.name == name);
             let new = new_mod.manifest.tools.iter().find(|t| &&t.name == name);
-            matches!((old, new), (Some(o), Some(n)) if rel(&old_mod, o) == rel(new_mod, n))
+            matches!((old, new), (Some(o), Some(n)) if tool_signature(&old_mod, o) == tool_signature(new_mod, n))
         })
         .cloned()
         .collect()
+}
+
+/// What an update changes compared with the installed copy, so the confirm dialog can
+/// point at the parts worth reading (build commands run as soon as the user confirms).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UpdateChanges {
+    /// build commands that the installed version did not have
+    pub new_build_steps: Vec<String>,
+    pub added_tools: Vec<String>,
+    /// tools whose command or arguments changed
+    pub changed_tools: Vec<String>,
+    pub removed_tools: Vec<String>,
+    /// "Always allow" grants this update drops (command changed or tool removed)
+    pub revoked_trust: Vec<String>,
+}
+
+impl PreparedInstall {
+    /// `None` for a first install. If the installed copy can't be read, everything counts
+    /// as new, so nothing is hidden.
+    pub fn update_changes(&self) -> Option<UpdateChanges> {
+        let prev = self.previous.as_ref()?;
+        let new_steps: Vec<String> = self
+            .build_steps()
+            .into_iter()
+            .map(|s| s.command.join(" "))
+            .collect();
+        let kept = carry_over_grants(prev, &self.loaded);
+        let revoked_trust = prev
+            .granted_tools
+            .iter()
+            .filter(|g| !kept.contains(g))
+            .cloned()
+            .collect();
+
+        let Some(old) = prev.path.as_deref().and_then(|p| load_single_mod(p).ok()) else {
+            return Some(UpdateChanges {
+                new_build_steps: new_steps,
+                added_tools: self
+                    .loaded
+                    .manifest
+                    .tools
+                    .iter()
+                    .map(|t| t.name.clone())
+                    .collect(),
+                revoked_trust,
+                ..UpdateChanges::default()
+            });
+        };
+        let old_steps: Vec<String> = old
+            .manifest
+            .build
+            .iter()
+            .filter(|s| s.applies_to_current_os())
+            .map(|s| s.command.join(" "))
+            .collect();
+        let mut changes = UpdateChanges {
+            new_build_steps: new_steps
+                .into_iter()
+                .filter(|s| !old_steps.contains(s))
+                .collect(),
+            revoked_trust,
+            ..UpdateChanges::default()
+        };
+        for t in &self.loaded.manifest.tools {
+            match old.manifest.tools.iter().find(|o| o.name == t.name) {
+                None => changes.added_tools.push(t.name.clone()),
+                Some(o) if tool_signature(&old, o) != tool_signature(&self.loaded, t) => {
+                    changes.changed_tools.push(t.name.clone())
+                }
+                Some(_) => {}
+            }
+        }
+        for o in &old.manifest.tools {
+            if !self.loaded.manifest.tools.iter().any(|t| t.name == o.name) {
+                changes.removed_tools.push(o.name.clone());
+            }
+        }
+        Some(changes)
+    }
 }
 
 /// รัน build step 1 คำสั่ง (argv ไม่ผ่าน shell, cwd = โฟลเดอร์ mod, stdout/stderr ออกจอ)
@@ -396,6 +478,34 @@ pub fn set_tool_trust(home: &Path, key: &str, tool: &str, trusted: bool) -> Resu
     if trusted {
         entry.granted_tools.push(tool.to_string());
         entry.granted_tools.sort();
+    }
+    state.save(home)?;
+    Ok(id)
+}
+
+/// Linked / local mods: make a tool ask first even when its manifest auto-approves it
+/// (`ask = false` goes back to what the manifest says).
+pub fn set_tool_ask(home: &Path, key: &str, tool: &str, ask: bool) -> Result<String> {
+    let mut state = InstalledMods::load(home)?;
+    let discovery = discover_mods(home)?;
+    let Some(found) = discovery.find(key) else {
+        bail!("mod '{key}' not found");
+    };
+    let id = found.id().to_string();
+    if found.source == ModSource::Github {
+        bail!("mod '{id}' is from git: its tools always ask unless you trust them");
+    }
+    if !found.loaded.manifest.tools.iter().any(|t| t.name == tool) {
+        bail!("mod '{id}' has no tool '{tool}'");
+    }
+    let entry = state
+        .mods
+        .entry(id.clone())
+        .or_insert_with(InstalledEntry::local);
+    entry.asked_tools.retain(|t| t != tool);
+    if ask {
+        entry.asked_tools.push(tool.to_string());
+        entry.asked_tools.sort();
     }
     state.save(home)?;
     Ok(id)
@@ -718,6 +828,11 @@ require_approval = false
         let prepared = prepare_install(&home, remote.spec("kpv/mods")).unwrap();
         assert!(!prepared.up_to_date);
         assert!(prepared.previous.is_some());
+        let changes = prepared.update_changes().expect("an update has changes");
+        assert_eq!(changes.changed_tools, vec!["explain"]);
+        assert!(changes.added_tools.is_empty() && changes.removed_tools.is_empty());
+        assert!(changes.new_build_steps.is_empty(), "same build step as v1");
+        assert_eq!(changes.revoked_trust, vec!["explain"]);
         finish_install(prepared, None).unwrap();
 
         let entry = &InstalledMods::load(&home).unwrap().mods["kpv.sql"];

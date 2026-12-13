@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { formatIpcError, listManagedMods } from "../ipc";
 import type { ManagedModsDto, ModSummaryDto } from "../types";
 import { GitModPanel } from "./GitModPanel";
@@ -6,10 +6,13 @@ import { ModBrowser } from "./ModBrowser";
 import { useModInstaller } from "./ModInstallDialog";
 import { ModManager } from "./ModManager";
 
-type ModsTab = "details" | "installed" | "browse";
+type ModsTab = "installed" | "browse";
+
+const TABS: ModsTab[] = ["installed", "browse"];
 
 interface ModsViewProps {
   mods: ModSummaryDto[];
+  /** the mod active in Chat (by name) */
   selectedMod: string | null;
   isTauri: boolean;
   onSelectMod: (modName: string) => void;
@@ -18,12 +21,12 @@ interface ModsViewProps {
   onModsChanged: () => void;
 }
 
-export function ModsView(props: ModsViewProps) {
-  const { isTauri, onModsChanged } = props;
-  const [tab, setTab] = useState<ModsTab>("details");
+export function ModsView({ mods, selectedMod, isTauri, onUseInChat, onModsChanged }: ModsViewProps) {
+  const [tab, setTab] = useState<ModsTab>("installed");
   const [managed, setManaged] = useState<ManagedModsDto | null>(null);
   const [managedError, setManagedError] = useState<string | null>(null);
   const [installedVersion, setInstalledVersion] = useState(0);
+  const tabRefs = useRef<Record<ModsTab, HTMLButtonElement | null>>({ installed: null, browse: null });
 
   const reloadManaged = useCallback(async () => {
     if (!isTauri) return;
@@ -47,201 +50,94 @@ export function ModsView(props: ModsViewProps) {
 
   const profileOptions = useMemo(() => managed?.profiles ?? [], [managed]);
   const installer = useModInstaller(profileOptions, handleChanged);
-  const installedCount = managed?.mods.length ?? props.mods.length;
+
+  const total = managed?.mods.length ?? mods.length;
+  const off = managed?.mods.filter((m) => !m.enabled).length ?? 0;
+  const tabLabel: Record<ModsTab, string> = {
+    installed: total ? `Installed · ${total}${off ? ` (${off} off)` : ""}` : "Installed",
+    browse: "Browse",
+  };
+
+  // tablist keyboard pattern: arrows move between tabs, Home/End jump
+  const onTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
+    const i = TABS.indexOf(tab);
+    let next: ModsTab | null = null;
+    if (e.key === "ArrowRight") next = TABS[(i + 1) % TABS.length];
+    else if (e.key === "ArrowLeft") next = TABS[(i - 1 + TABS.length) % TABS.length];
+    else if (e.key === "Home") next = TABS[0];
+    else if (e.key === "End") next = TABS[TABS.length - 1];
+    if (!next) return;
+    e.preventDefault();
+    setTab(next);
+    tabRefs.current[next]?.focus();
+  };
 
   return (
     <div className="mods-view">
       <div className="mods-container">
         <div className="mods-tabs profile-switcher" role="tablist" aria-label="Mods">
-          {(
-            [
-              ["details", "Details"],
-              ["installed", `Installed${installedCount ? ` · ${installedCount}` : ""}`],
-              ["browse", "Browse"],
-            ] as const
-          ).map(([id, label]) => (
+          {TABS.map((id) => (
             <button
               key={id}
+              ref={(el) => {
+                tabRefs.current[id] = el;
+              }}
               type="button"
               role="tab"
+              id={`mods-tab-${id}`}
               aria-selected={tab === id}
+              aria-controls={`mods-panel-${id}`}
+              tabIndex={tab === id ? 0 : -1}
               className={`profile-pill ${tab === id ? "is-active" : ""}`}
               onClick={() => setTab(id)}
+              onKeyDown={onTabKeyDown}
             >
-              {label}
+              {tabLabel[id]}
             </button>
           ))}
         </div>
 
-        {tab === "details" && <ModDetails {...props} />}
-        {tab === "installed" &&
-          (isTauri ? (
-            <ModManager
-              data={managed}
-              loadError={managedError}
+        <div
+          role="tabpanel"
+          id={`mods-panel-${tab}`}
+          aria-labelledby={`mods-tab-${tab}`}
+          className="mods-panel"
+        >
+          {tab === "installed" &&
+            (isTauri ? (
+              <>
+                <ModManager
+                  data={managed}
+                  loadError={managedError}
+                  busySource={installer.busySource}
+                  summaries={mods}
+                  activeInChat={selectedMod}
+                  onUseInChat={onUseInChat}
+                  onChanged={handleChanged}
+                  onUpdate={(src, ref) => void installer.start(src, ref)}
+                />
+                <details className="mods-builtin-git">
+                  <summary>Built-in panel: Git status of the workspace</summary>
+                  <p className="card-desc">
+                    Not part of any mod. Shows the changed files and diff of the current workspace.
+                  </p>
+                  <GitModPanel isTauri={isTauri} activeModName={null} />
+                </details>
+              </>
+            ) : (
+              <div className="mods-empty">Managing mods needs the omegaZ desktop app.</div>
+            ))}
+          {tab === "browse" && (
+            <ModBrowser
+              isTauri={isTauri}
               busySource={installer.busySource}
-              onChanged={handleChanged}
-              onUpdate={(src, ref) => void installer.start(src, ref)}
+              installedVersion={installedVersion}
+              onInstall={(src, ref) => void installer.start(src, ref)}
             />
-          ) : (
-            <div className="mods-empty">Managing mods needs the omegaZ desktop app.</div>
-          ))}
-        {tab === "browse" && (
-          <ModBrowser
-            isTauri={isTauri}
-            busySource={installer.busySource}
-            installedVersion={installedVersion}
-            onInstall={(src, ref) => void installer.start(src, ref)}
-          />
-        )}
+          )}
+        </div>
       </div>
       {installer.dialog}
     </div>
-  );
-}
-
-function ModDetails({
-  mods,
-  selectedMod,
-  isTauri,
-  onSelectMod,
-  onUseInChat,
-}: ModsViewProps) {
-  const activeMod =
-    mods.find((m) => m.name === selectedMod) ?? mods[0] ?? null;
-
-  const [showBuiltinGit, setShowBuiltinGit] = useState(false);
-
-  useEffect(() => {
-    setShowBuiltinGit(false);
-  }, [activeMod?.name]);
-
-  const hasCustomUi = Boolean(activeMod?.ui_panel_html);
-  const customTitle = activeMod?.ui_panel_title ?? activeMod?.name ?? "Mod UI Panel";
-
-  return (
-    <>
-        {mods.length === 0 ? (
-          <div className="mods-empty">
-            No mods loaded yet. Initialize <code>~/.omegaz</code> or install a
-            mod to inspect its Layer-1 CAG context.
-          </div>
-        ) : activeMod ? (
-          <>
-            <section className="card">
-              <div className="card-header">
-                <div>
-                  <div className="card-title-row">
-                    <h2 className="card-title">{activeMod.name}</h2>
-                    <span className="pill">v{activeMod.version}</span>
-                    <span className="pill is-muted">{activeMod.category}</span>
-                    <span className="pill is-muted">
-                      {activeMod.knowledge_count} knowledge{" "}
-                      {activeMod.knowledge_count === 1 ? "file" : "files"}
-                    </span>
-                  </div>
-                  <p className="card-desc">{activeMod.description}</p>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => onUseInChat(activeMod.name)}
-                >
-                  Use in Chat
-                </button>
-              </div>
-
-              {activeMod.tags.length > 0 && (
-                <div className="tag-row">
-                  {activeMod.tags.map((tag) => (
-                    <span key={tag} className="pill is-muted">
-                      #{tag}
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              {mods.length > 1 && (
-                <div className="tag-row">
-                  {mods.map((m) => (
-                    <button
-                      key={m.name}
-                      type="button"
-                      className={`icon-btn ${
-                        m.name === activeMod.name ? "btn-primary" : ""
-                      }`}
-                      onClick={() => onSelectMod(m.name)}
-                    >
-                      {m.name}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </section>
-
-            <section className="card">
-              <div className="section-header">
-                <span className="section-title">Layer-1 CAG Preview</span>
-                <span className="pill is-muted">
-                  {activeMod.cag_preview.length} chars
-                </span>
-              </div>
-              <pre className="cag-block">
-                {activeMod.cag_preview.trim().length > 0
-                  ? activeMod.cag_preview
-                  : "(empty Layer-1 CAG preview)"}
-              </pre>
-            </section>
-          </>
-        ) : null}
-
-        <section
-          className="gui-slot is-mounted"
-          data-slot="mod-gui-mount"
-          aria-label="GUI Mod Mount Slot"
-        >
-          {hasCustomUi && activeMod?.ui_panel_html ? (
-            <div className="mod-ui-mount">
-              <div className="mod-panel-header">
-                <div className="mod-panel-title-block">
-                  <span className="gui-slot-label">Mod UI Panel</span>
-                  <div className="card-title-row">
-                    <h3 className="gui-slot-title">{customTitle}</h3>
-                    <span className="pill is-muted">{activeMod.name}</span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => setShowBuiltinGit((prev) => !prev)}
-                >
-                  {showBuiltinGit
-                    ? "Show Mod UI Panel"
-                    : "Switch to Git Panel"}
-                </button>
-              </div>
-
-              {showBuiltinGit ? (
-                <GitModPanel
-                  isTauri={isTauri}
-                  activeModName={activeMod.name}
-                />
-              ) : (
-                <iframe
-                  title={customTitle}
-                  srcDoc={activeMod.ui_panel_html}
-                  sandbox="allow-scripts"
-                  className="mod-iframe"
-                />
-              )}
-            </div>
-          ) : (
-            <GitModPanel
-              isTauri={isTauri}
-              activeModName={activeMod?.name ?? null}
-            />
-          )}
-        </section>
-    </>
   );
 }

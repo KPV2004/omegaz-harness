@@ -33,11 +33,32 @@ export interface ProfileConfigDto {
   allowed_providers: string[];
 }
 
+/** `[ui]` in config.toml; saved the moment it changes, not with the Settings save bar */
+export interface UiSettings {
+  follow_system_theme: boolean;
+  light_theme: string;
+  dark_theme: string;
+  /** percent: one of UI_SCALES */
+  ui_scale: number;
+  notifications: boolean;
+}
+
+export const UI_SCALES = [90, 100, 110, 125, 150] as const;
+
+export const DEFAULT_UI_SETTINGS: UiSettings = {
+  follow_system_theme: false,
+  light_theme: "paper-light",
+  dark_theme: "obsidian-dark",
+  ui_scale: 100,
+  notifications: true,
+};
+
 export interface ConfigDto {
   default_profile: string;
   theme?: string;
   profiles: Record<string, ProfileConfigDto>;
   providers: Record<string, ProviderSettings>;
+  ui?: UiSettings;
 }
 
 export interface ThemeTokens {
@@ -427,6 +448,8 @@ export interface PermissionRequestEvent {
   input: Record<string, unknown> | null;
   /** "Always allow Write" / "Always allow `cargo test …`"; null = can't remember safely */
   alwaysLabel: string | null;
+  /** what "Always allow" would remember, in words; absent on prompts saved by older versions */
+  alwaysScope?: string | null;
 }
 
 export type PermissionAnswer = "allow" | "always" | "deny";
@@ -527,6 +550,19 @@ export interface InstallPreviewDto {
   /** null = keep existing (update); [] = all profiles */
   suggested_profiles: string[] | null;
   strict_profiles: string[];
+  /** update only: what differs from the installed copy */
+  changes: UpdateChangesDto | null;
+  /** update only: diff of the two commits on the git host */
+  compare_url: string | null;
+}
+
+export interface UpdateChangesDto {
+  new_build_steps: string[];
+  added_tools: string[];
+  changed_tools: string[];
+  removed_tools: string[];
+  /** "Always allow" grants dropped because the command changed or the tool is gone */
+  revoked_trust: string[];
 }
 
 export interface ManagedToolDto {
@@ -535,6 +571,8 @@ export interface ManagedToolDto {
   command: string;
   require_approval: boolean;
   trusted: boolean;
+  /** local / link mods: the user made this tool ask first, over its manifest */
+  asked: boolean;
 }
 
 export interface ManagedModDto {

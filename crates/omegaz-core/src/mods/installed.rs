@@ -72,6 +72,12 @@ pub struct InstalledEntry {
     /// tool ที่ผู้ใช้อนุญาตให้รันโดยไม่ต้องถาม (mod จาก git ต้องถามทุกครั้งโดยค่าเริ่มต้น)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub granted_tools: Vec<String>,
+
+    // ---- source = "local" / "link" ----
+    /// tool ที่ผู้ใช้สั่งให้ถามก่อนเสมอ แม้ manifest จะบอก `require_approval = false`
+    /// (โฟลเดอร์ที่ link มาอาจเป็นโค้ดของคนอื่น)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asked_tools: Vec<String>,
 }
 
 impl InstalledEntry {
@@ -86,6 +92,7 @@ impl InstalledEntry {
             git_ref: None,
             commit: None,
             granted_tools: Vec::new(),
+            asked_tools: Vec::new(),
         }
     }
 
