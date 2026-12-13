@@ -2,6 +2,11 @@
 
 All notable changes to omegaZ. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.5.2] - 2026-12-13
+
+### Fixed
+- **Cowork Full mode safe pipelines & quoted regexes**: replaced naive substring checking with quote-aware shell segment/word parsing in `permissions.rs` so safe pipes and chains inside the sandbox (e.g. `find ... | sort`, `grep ... | head -n 60`, `rg -n "a|b" ...`, `cargo fmt --check && cargo test`) run automatically without prompting, while `curl`, `wget`, `sudo`, `git push`, redirects, command substitution, and paths outside the sandbox still ask.
+
 ## [0.5.1] - 2026-12-13
 
 ### Added
