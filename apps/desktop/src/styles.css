@@ -12439,3 +12439,16 @@ button.kb-chip-project:hover {
 .research-saved code { overflow-wrap: anywhere; }
 .research-report .install-alert p { margin: 0; }
 .research-report .install-alert { margin-bottom: 12px; display: flex; flex-direction: column; gap: 4px; }
+
+/* ---------- Cowork permission levels ---------- */
+.cw-perm-chip.is-full {
+  color: var(--status-warn-text);
+  border-color: var(--status-warn-border);
+  background: var(--status-warn-bg);
+}
+.cw-perm-chip.is-read_only { color: var(--text-secondary); }
+.cw-seg button.is-full.is-selected {
+  color: var(--status-warn-text);
+  border-color: var(--status-warn-border);
+}
+.cw-seg button:disabled { opacity: 0.45; cursor: not-allowed; }

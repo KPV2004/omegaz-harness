@@ -24,6 +24,7 @@ import type {
   ApiProviderStatusDto,
   CoworkLiveRun,
   CoworkAutonomy,
+  PermissionLevel,
   CoworkStep,
   CoworkTask,
   DetectedCliProvider,
@@ -83,12 +84,8 @@ const AUTONOMY_OPTIONS: {
     short: "Step by step",
     hint: "Pauses for your OK before each step",
   },
-  {
-    id: "trusted",
-    label: "Trusted",
-    short: "Trusted",
-    hint: "Runs the plan; your saved Always-allow rules apply",
-  },
+  // "trusted" was dropped: it behaved exactly like "Run all steps". What the agent may
+  // do without asking is now the separate permission level.
 ];
 
 const PILLARS: { tag: StarterTemplate["tag"]; label: string; icon: IconName }[] = [
@@ -221,6 +218,38 @@ function saveRecentWorkspace(path: string, current: string[]): string[] {
   return next;
 }
 
+/** Permission levels; "full" needs the sandbox copy (it falls back to "half" without one). */
+const PERMISSION_OPTIONS: {
+  id: PermissionLevel;
+  short: string;
+  hint: string;
+}[] = [
+  {
+    id: "read_only",
+    short: "Read only",
+    hint: "Reads and explains. Changing files and running commands are turned off.",
+  },
+  {
+    id: "ask",
+    short: "Ask",
+    hint: "Asks before every file change and every command, even ones you always allowed.",
+  },
+  {
+    id: "half",
+    short: "Half",
+    hint: "Edits files in the sandbox freely. Commands ask, unless you always allowed them.",
+  },
+  {
+    id: "full",
+    short: "Full",
+    hint: "Edits and runs commands in the sandbox without asking. Risky commands (sudo, git push, anything outside the sandbox, chained commands) still ask.",
+  },
+];
+
+function permissionShort(level: PermissionLevel | undefined): string {
+  return PERMISSION_OPTIONS.find((o) => o.id === (level ?? "half"))?.short ?? "Half";
+}
+
 function getAutonomyLabel(autonomy: CoworkAutonomy): string {
   switch (autonomy) {
     case "ask_every_step":
@@ -311,6 +340,11 @@ export function CoworkView({
     useState<CoworkAutonomy>("sandbox");
   // work on a private copy and review changes before they reach the project
   const [sandboxDraft, setSandboxDraft] = useState(true);
+  const [permissionDraft, setPermissionDraft] = useState<PermissionLevel>("half");
+  // Full only exists with a sandbox: turning the sandbox off steps down to Half
+  useEffect(() => {
+    if (!sandboxDraft) setPermissionDraft((p) => (p === "full" ? "half" : p));
+  }, [sandboxDraft]);
   const [changesRefreshKey, setChangesRefreshKey] = useState(0);
   const [pendingChanges, setPendingChanges] = useState(0);
   const [isGeneratingPlan, setIsGeneratingPlan] = useState(false);
@@ -532,6 +566,7 @@ export function CoworkView({
         model: modelDraft,
         effort: effortDraft,
         autonomy: autonomyDraft,
+        permission_level: permissionDraft,
         sandbox: sandboxDraft,
       });
       if (!mountedRef.current) return;
@@ -1091,7 +1126,8 @@ export function CoworkView({
                     <Icon name="sliders" size={13} />
                     <span>
                       {sandboxDraft ? "Sandbox" : "In place"} ·{" "}
-                      {AUTONOMY_OPTIONS.find((o) => o.id === autonomyDraft)?.short}
+                      {AUTONOMY_OPTIONS.find((o) => o.id === autonomyDraft)?.short} ·{" "}
+                      {permissionShort(permissionDraft)}
                     </span>
                   </button>
 
@@ -1145,6 +1181,44 @@ export function CoworkView({
                       </div>
                       <p className="cw-option-hint cw-seg-hint">
                         {AUTONOMY_OPTIONS.find((o) => o.id === autonomyDraft)?.hint}
+                      </p>
+
+                      <div className="cw-popover-label">Permissions</div>
+                      <div className="cw-seg" role="radiogroup" aria-label="Permissions">
+                        {PERMISSION_OPTIONS.map((opt) => {
+                          const needsSandbox = opt.id === "full" && !sandboxDraft;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              role="radio"
+                              aria-checked={permissionDraft === opt.id}
+                              className={`${permissionDraft === opt.id ? "is-selected" : ""} ${
+                                opt.id === "full" ? "is-full" : ""
+                              }`}
+                              disabled={needsSandbox}
+                              title={needsSandbox ? "Full needs the sandbox copy" : undefined}
+                              onClick={() => {
+                                if (
+                                  opt.id === "full" &&
+                                  permissionDraft !== "full" &&
+                                  !window.confirm(
+                                    "Full permissions: the agent edits files and runs commands in the sandbox without asking. Commands still run with your user's rights; risky ones (sudo, git push, paths outside the sandbox, chained commands) keep asking. Continue?"
+                                  )
+                                ) {
+                                  return;
+                                }
+                                setPermissionDraft(opt.id);
+                              }}
+                            >
+                              {opt.short}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <p className="cw-option-hint cw-seg-hint">
+                        {PERMISSION_OPTIONS.find((o) => o.id === permissionDraft)?.hint}
+                        {!sandboxDraft && " Full needs the sandbox copy."}
                       </p>
 
                       <div className="cw-options-foot">
@@ -1315,6 +1389,17 @@ export function CoworkView({
                   >
                     <Icon name={activeTask.sandbox_disabled ? "folder" : "lock"} size={12} />
                     {activeTask.sandbox_disabled ? "In place" : "Sandbox"}
+                  </span>
+                  <span
+                    className={`cw-meta-chip is-static cw-perm-chip is-${activeTask.permission_level ?? "half"}`}
+                    title={
+                      PERMISSION_OPTIONS.find(
+                        (o) => o.id === (activeTask.permission_level ?? "half")
+                      )?.hint
+                    }
+                  >
+                    <Icon name="shield" size={12} />
+                    {permissionShort(activeTask.permission_level)}
                   </span>
                 </div>
                 <div className="cw-taskhead-actions">

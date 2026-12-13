@@ -728,6 +728,9 @@ export interface WikiAskContext {
 
 export type CoworkAutonomy = "ask_every_step" | "sandbox" | "trusted";
 
+/** What a Cowork agent may do without asking (crates/omegaz-core/src/cowork.rs) */
+export type PermissionLevel = "read_only" | "ask" | "half" | "full";
+
 export type TaskStatus =
   | "planning"
   | "awaiting_plan_approval"
@@ -788,6 +791,8 @@ export interface CoworkTask {
   model: string;
   effort?: string | null;
   autonomy: CoworkAutonomy;
+  /** absent on tasks from before permission levels: "half" */
+  permission_level?: PermissionLevel;
   status: TaskStatus;
   plan: CoworkStep[];
   steering: string[];
@@ -846,6 +851,8 @@ export interface CreateCoworkTaskDto {
   model?: string | null;
   effort?: string | null;
   autonomy?: CoworkAutonomy;
+  /** default "half" */
+  permission_level?: PermissionLevel;
   /** false = edit the workspace directly; default true (sandbox copy) */
   sandbox?: boolean;
 }

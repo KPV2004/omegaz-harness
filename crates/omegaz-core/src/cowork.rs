@@ -21,6 +21,37 @@ pub enum CoworkAutonomy {
     Trusted,
 }
 
+/// What the agent may do in a Cowork task without asking. Independent of the pacing
+/// (`CoworkAutonomy`: run all steps or step by step).
+///
+/// | level     | edit files in the sandbox | run commands                         |
+/// |-----------|---------------------------|--------------------------------------|
+/// | ReadOnly  | refused                   | refused                              |
+/// | Ask       | asks every time           | asks every time (saved rules ignored)|
+/// | Half      | allowed                   | asks, unless an "Always allow" rule  |
+/// | Full      | allowed                   | allowed, except risky commands       |
+///
+/// Full needs a sandbox: without one the task runs as Half.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionLevel {
+    ReadOnly,
+    Ask,
+    #[default]
+    Half,
+    Full,
+}
+
+impl PermissionLevel {
+    /// What actually applies: Full is only honoured with a sandbox copy to work in.
+    pub fn effective(self, has_sandbox: bool) -> Self {
+        match self {
+            PermissionLevel::Full if !has_sandbox => PermissionLevel::Half,
+            other => other,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskStatus {
@@ -71,6 +102,9 @@ pub struct CoworkTask {
     pub provider: String,
     pub model: String,
     pub autonomy: CoworkAutonomy,
+    /// Older tasks have none: Half, which is how every task behaved before.
+    #[serde(default)]
+    pub permission_level: PermissionLevel,
     pub status: TaskStatus,
     pub plan: Vec<CoworkStep>,
     #[serde(default)]
@@ -549,6 +583,7 @@ mod tests {
             provider: "openai".to_string(),
             model: "gpt-4o".to_string(),
             autonomy: CoworkAutonomy::Sandbox,
+            permission_level: Default::default(),
             status: TaskStatus::Running,
             plan: vec![
                 CoworkStep {
