@@ -54,9 +54,6 @@ const KEY_VARS: &[&str] = &[
     "GEMINI_API_KEY",
     "GOOGLE_API_KEY",
     "OLLAMA_HOST",
-    "TAVILY_API_KEY",
-    "BRAVE_SEARCH_API_KEY",
-    "EXA_API_KEY",
 ];
 
 const VAR_START: &str = "__OMEGAZ_VAR__";
@@ -102,8 +99,7 @@ fn key_var_names() -> Vec<String> {
             .profiles
             .values()
             .map(|p| p.api_key_env.clone())
-            .chain(cfg.providers.values().filter_map(|p| p.api_key_env.clone()))
-            .chain(cfg.research.api_key_env.clone());
+            .chain(cfg.providers.values().filter_map(|p| p.api_key_env.clone()));
         for name in custom {
             let name = name.trim().to_string();
             if is_var_name(&name) && !names.contains(&name) {
@@ -229,11 +225,11 @@ mod tests {
     #[test]
     fn parses_variables_and_rejects_bad_names() {
         let out = format!(
-            "noise\n{VAR_START}TAVILY_API_KEY=tv-123{VAR_END}\n{VAR_START}EXA_API_KEY={VAR_END}\n{VAR_START}bad-name=x{VAR_END}\n"
+            "noise\n{VAR_START}GEMINI_API_KEY=gm-123{VAR_END}\n{VAR_START}OPENAI_API_KEY={VAR_END}\n{VAR_START}bad-name=x{VAR_END}\n"
         );
         assert_eq!(
             parse_vars(&out),
-            vec![("TAVILY_API_KEY".to_string(), "tv-123".to_string())]
+            vec![("GEMINI_API_KEY".to_string(), "gm-123".to_string())]
         );
         assert!(is_var_name("MY_KEY_2"));
         for bad in ["", "lower", "A B", "A;rm -rf", "$(x)", "2START"] {

@@ -116,13 +116,13 @@ impl UiSettings {
     }
 }
 
-/// `[research]`: web search for research. The key itself stays in an environment variable.
+/// `[research]`: web search settings for deep research (keyless DuckDuckGo by default).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ResearchSettings {
-    /// "tavily" | "brave" | "exa" | "none"; unset = the first provider whose key is set
+    /// "duckduckgo" (default) | "none"
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search_provider: Option<String>,
-    /// env var holding the key, when not the provider's default (TAVILY_API_KEY…)
+    /// Legacy unused field kept so existing config.toml files continue to load.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_env: Option<String>,
 }
