@@ -2,6 +2,30 @@
 
 All notable changes to omegaZ. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.5.0] - 2026-12-13
+
+### Added
+- **Cowork permission levels**, chosen per task next to the pace:
+  - **Read only:** no file changes and no commands.
+  - **Ask:** every edit and command asks, even ones you always allowed.
+  - **Half:** the default and the old behaviour. Edits in the sandbox run without asking; commands ask unless always allowed.
+  - **Full:** edits and commands in the sandbox run without asking. `sudo` and similar, `git push` / publish, chained or redirected commands, `$` or `~`, `rm -r` of everything, and paths outside the sandbox still ask. Full needs the sandbox (without it the task runs as Half), asks for confirmation, and shows a warning chip on the task.
+- **Cowork files panel**, docked next to the timeline (toggle with **Files**):
+  - **The tree:** the sandbox copy (or the project, read-only, before the first step) with file-type icons, indent guides, A / M / D markers, an "edited by you" tag, Changed only, and a search box that covers the whole folder.
+  - **Open a file at full width:** view or edit it in the sandbox copy (⌘S). It is read-only while the agent works, and a save is refused if the agent changed the file since you opened it.
+  - **Diff:** against the task's start or your project now, side by side or inline.
+- **Apply part of a file in Review:** a file with several changes lists them, each with "Apply this part". The rest stays in review, and a conflict leaves nothing half-applied.
+- **"Edited by you"** marks in Review for files you changed in the Files panel.
+
+### Changed
+- **The editor and diff use CodeMirror 6**, loaded only when a file is opened, so the main bundle doesn't grow.
+
+### Removed
+- **The "Trusted" pace.** The backend never read it, so it behaved exactly like "Run all steps". What the agent may do is now the permission level.
+
+### Fixed
+- **A flaky test:** parallel mods tests could share a temp folder (macOS clocks have microsecond precision).
+
 ## [0.4.2] - 2026-12-13
 
 ### Changed
@@ -109,6 +133,9 @@ First release: Rust core + `omegaz` CLI + Tauri/React desktop app.
 - Cowork: brief, editable plan, background runs in a sandbox copy, file-by-file review.
 - Hybrid RAG knowledge (SQLite FTS5 + Ollama embeddings), mods with a GitHub marketplace, read-only SQL guard, citations, /learn.
 
+[0.5.0]: https://github.com/KPV2004/omegaz-harness/compare/v0.4.2...v0.5.0
+[0.4.2]: https://github.com/KPV2004/omegaz-harness/compare/v0.4.1...v0.4.2
+[0.4.1]: https://github.com/KPV2004/omegaz-harness/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/KPV2004/omegaz-harness/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/KPV2004/omegaz-harness/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/KPV2004/omegaz-harness/compare/v0.1.0...v0.2.0

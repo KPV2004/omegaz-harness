@@ -45,11 +45,13 @@ Agent CLIs are powerful, but each one has its own login, its own config, its own
 <p align="center"><img src="docs/screenshots/chat.png" width="760" alt="Chat with activity log" /></p>
 
 ### Cowork: hand off a multi-step task
-1. **Brief** – describe the goal, pick the folder, agent and rules (or start from a template for coding, data/SQL, research or learning).
+1. **Brief** – describe the goal, pick the folder, agent and rules (or start from a template for coding, data/SQL, research or learning), and how much the agent may do on its own: **Read only**, **Ask** (everything asks), **Half** (edits in the sandbox are free, commands ask) or **Full** (edits and commands in the sandbox run without asking; `sudo`, `git push`, chained commands and anything outside the sandbox still ask).
 2. **Plan** – the agent proposes steps; edit, reorder or add steps before starting.
 3. **Work** – steps run in the **background** (switch pages, it keeps going) inside a **sandbox copy** of your project. Steer it mid-way, pause or stop at any time. The status shows **Waiting for you** while a permission prompt is open, and a system notification tells you when it needs you (can be turned off in Settings → General).
-4. **Verify** – if the sandbox changed, the project's checks run there: `.omegaz/verify.toml` in your project, or detected (`cargo test`, `npm test` / `npm run build`). Each command asks first. A failure becomes a "fix" step with the error summary, up to 2 attempts.
-5. **Review** – the verification result, then every changed file as a diff: **Apply** or **Discard** one by one (a discard can be undone for a few seconds). If you edited a file meanwhile, omegaZ reports a conflict instead of overwriting it.
+4. **Verify** – if the sandbox changed, the project's checks run there: `.omegaz/verify.toml` in your project, or detected (`cargo test`, `npm test` / `npm run build`). Commands follow the task's permission level. A failure becomes a "fix" step with the error summary, up to 2 attempts.
+5. **Review** – the verification result, then every changed file as a diff: **Apply** or **Discard** one by one (a discard can be undone for a few seconds), or apply **part of a file** change by change. If you edited a file meanwhile, omegaZ reports a conflict instead of overwriting it.
+
+**Files panel** – next to the timeline, the task's file tree (with file-type icons, A / M / D markers and a search box) shows what the agent touches as it works. Open a file to read it, edit it in the sandbox copy (⌘S; refused if the agent changed it since you opened it), or diff it against the task's start or your project, side by side or inline.
 
 | Plan | Review |
 |---|---|
