@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub mod sandbox;
+pub mod verify;
 
 const MAX_PLAN_STEPS: usize = 12;
 const BRIEF_OUTPUT_MAX_CHARS: usize = 400;
@@ -54,6 +55,9 @@ pub struct CoworkStep {
     pub actions: Vec<String>,
     pub started_at: Option<i64>,
     pub finished_at: Option<i64>,
+    /// Extra instructions for this step only, e.g. the error summary of a verification fix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +87,9 @@ pub struct CoworkTask {
     /// What the user did with each sandbox change, newest last.
     #[serde(default)]
     pub review_log: Vec<ReviewEntry>,
+    /// The verification gate's latest result (checks run after the last step).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification: Option<verify::VerificationState>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -307,6 +314,9 @@ pub fn build_step_prompt(task: &CoworkTask, step_index: usize) -> String {
             task.plan.len(),
             step.title.trim()
         ));
+        if let Some(detail) = step.detail.as_deref().filter(|d| !d.trim().is_empty()) {
+            out.push_str(&format!("Details for this step:\n{}\n\n", detail.trim()));
+        }
     } else {
         out.push_str(&format!(
             "Current Step ({}/{}):\n(step index out of range)\n\n",
@@ -549,6 +559,7 @@ mod tests {
                     actions: vec!["read src/auth.rs".to_string()],
                     started_at: Some(100),
                     finished_at: Some(110),
+                    detail: None,
                 },
                 CoworkStep {
                     id: "step-2".to_string(),
@@ -558,6 +569,7 @@ mod tests {
                     actions: Vec::new(),
                     started_at: None,
                     finished_at: None,
+                    detail: None,
                 },
             ],
             steering: vec![
@@ -569,6 +581,7 @@ mod tests {
             sandbox_disabled: false,
             sandbox: None,
             review_log: Vec::new(),
+            verification: None,
             created_at: 100,
             updated_at,
         }

@@ -55,6 +55,10 @@ fn default_ui_scale() -> u32 {
     100
 }
 
+fn default_content_width() -> String {
+    "comfortable".to_string()
+}
+
 fn default_true() -> bool {
     true
 }
@@ -72,6 +76,9 @@ pub struct UiSettings {
     /// Interface zoom in percent (text, controls and code alike).
     #[serde(default = "default_ui_scale")]
     pub ui_scale: u32,
+    /// Width of the Chat / Cowork reading column: "comfortable" | "wide" | "full".
+    #[serde(default = "default_content_width")]
+    pub content_width: String,
     /// System notifications when a Cowork task needs you and omegaZ isn't focused.
     #[serde(default = "default_true")]
     pub notifications: bool,
@@ -84,6 +91,7 @@ impl Default for UiSettings {
             light_theme: default_light_theme_id(),
             dark_theme: default_theme_id(),
             ui_scale: default_ui_scale(),
+            content_width: default_content_width(),
             notifications: true,
         }
     }
@@ -93,13 +101,30 @@ impl UiSettings {
     /// UI scale steps offered in Settings; anything else is snapped to the nearest one.
     pub const SCALES: [u32; 5] = [90, 100, 110, 125, 150];
 
+    /// Content widths offered in Settings; anything else falls back to "comfortable".
+    pub const CONTENT_WIDTHS: [&'static str; 3] = ["comfortable", "wide", "full"];
+
     pub fn normalized(mut self) -> Self {
+        if !Self::CONTENT_WIDTHS.contains(&self.content_width.as_str()) {
+            self.content_width = default_content_width();
+        }
         self.ui_scale = *Self::SCALES
             .iter()
             .min_by_key(|s| s.abs_diff(self.ui_scale))
             .unwrap_or(&100);
         self
     }
+}
+
+/// `[research]`: web search for research. The key itself stays in an environment variable.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ResearchSettings {
+    /// "tavily" | "brave" | "exa" | "none"; unset = the first provider whose key is set
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_provider: Option<String>,
+    /// env var holding the key, when not the provider's default (TAVILY_API_KEY…)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key_env: Option<String>,
 }
 
 /// โครงสร้างหลักของไฟล์ ~/.omegaz/config.toml
@@ -113,6 +138,8 @@ pub struct Config {
     pub providers: BTreeMap<String, ProviderSettings>,
     #[serde(default)]
     pub ui: UiSettings,
+    #[serde(default)]
+    pub research: ResearchSettings,
 }
 
 impl Config {
@@ -162,6 +189,7 @@ impl Config {
             profiles,
             providers: BTreeMap::new(),
             ui: UiSettings::default(),
+            research: ResearchSettings::default(),
         }
     }
 
@@ -268,6 +296,21 @@ privacy = "standard"
         }
         .normalized();
         assert_eq!(ui.ui_scale, 150);
+    }
+
+    #[test]
+    fn content_width_defaults_and_rejects_unknown_values() {
+        assert_eq!(UiSettings::default().content_width, "comfortable");
+        let wide = UiSettings {
+            content_width: "wide".into(),
+            ..UiSettings::default()
+        };
+        assert_eq!(wide.normalized().content_width, "wide");
+        let unknown = UiSettings {
+            content_width: "huge".into(),
+            ..UiSettings::default()
+        };
+        assert_eq!(unknown.normalized().content_width, "comfortable");
     }
 }
 

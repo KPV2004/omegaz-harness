@@ -2,6 +2,33 @@
 
 All notable changes to omegaZ. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.4.0] - 2026-12-13
+
+### Added
+- **Deep research**: a new Research page.
+  - **How it works:** the question is split into sub-questions, which are researched on the web in parallel. A critic looks for gaps (up to 2 extra rounds), then a report is written from the evidence only, with `[n]` citations and a generated source list.
+  - **Live progress:** shows each sub-question, its search queries, the pages read and the claims found.
+  - **Save to Knowledge:** writes the report, with front matter, to `knowledge/research/`.
+  - **Web search:** Tavily, Brave or Exa. Keys come from environment variables, and `[research]` in config picks the provider. Strict profiles can't use it.
+- **Cowork verification gate**: after the last step, the project's checks run in the sandbox.
+  - **Which checks:** `.omegaz/verify.toml` from the real project, or detected (`cargo test`, `npm test` / `npm run build`).
+  - **Approval:** each command asks first, and "Always allow" rules apply.
+  - **On failure:** a fix step is added with the error summary (up to 2 attempts). After that, the task goes to review flagged as failed.
+- **Dev tools for model APIs** (Ollama, Anthropic, OpenAI, Gemini) when a workspace is set: `read_file_range`, `search_code`, `git_status`, `git_diff` and `git_log`.
+  - **Safety:** read-only, auto-approved, and confined to the workspace.
+  - **Also loaded:** the project's `AGENTS.md`, capped at 4k chars.
+  - **Cowork:** steps on model APIs can now read the sandbox.
+- **Settings → Appearance → Content width** for Chat and Cowork: Comfortable (up to 1040px, the default), Wide (1440px) or Full.
+- `AGENTS.md` and `scripts/check.sh` (runs what CI runs; `--fast` for format and tests only).
+
+### Changed
+- **Web pages for research and `/research` are read as clean Markdown.** Navigation, headers, footers, sidebars, scripts and forms are dropped; headings, lists, code and links are kept. Pages are chunked by paragraph instead of as one run of words.
+- **The Chat and Cowork column grows with the window** instead of a fixed 780px.
+
+### Fixed
+- **API keys in `~/.zshrc` now work when omegaZ is opened from Finder or the Dock.** Before, only `PATH` came from the login shell. Now the key variables omegaZ reads are imported too: model API keys, search API keys and any `api_key_env` set in config. Variables already in the environment are left alone.
+- **Agent loop:** a tool called again with the same input is stopped after 2 runs per turn. Tool output over 8k chars is cut to its start and end before the model sees it (the UI still shows all of it).
+
 ## [0.3.0] - 2026-12-13
 
 ### Added
@@ -65,6 +92,7 @@ First release: Rust core + `omegaz` CLI + Tauri/React desktop app.
 - Cowork: brief, editable plan, background runs in a sandbox copy, file-by-file review.
 - Hybrid RAG knowledge (SQLite FTS5 + Ollama embeddings), mods with a GitHub marketplace, read-only SQL guard, citations, /learn.
 
+[0.4.0]: https://github.com/KPV2004/omegaz-harness/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/KPV2004/omegaz-harness/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/KPV2004/omegaz-harness/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/KPV2004/omegaz-harness/releases/tag/v0.1.0

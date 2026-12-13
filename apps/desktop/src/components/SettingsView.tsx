@@ -231,6 +231,12 @@ const ACCENT_PRESETS: { name: string; dark: string; light: string }[] = [
   { name: "Rose", dark: "#e26590", light: "#ac486a" },
 ];
 
+const CONTENT_WIDTH_HINT: Record<UiSettings["content_width"], string> = {
+  comfortable: "Up to 1040px: easiest to read.",
+  wide: "Up to 1440px: more room for tables and code.",
+  full: "The whole window: long lines get harder to read.",
+};
+
 /** Below this surface opacity, text over a busy background gets hard to read */
 const LOW_SURFACE_OPACITY = 60;
 
@@ -1139,6 +1145,25 @@ export function SettingsView({
                   </div>
                 </div>
               )}
+              <div className="ap-row">
+                <div className="ap-row-label">
+                  <span>Content width</span>
+                  <small>
+                    How wide Chat and Cowork get on a big window.{" "}
+                    {CONTENT_WIDTH_HINT[uiSettings.content_width]}
+                  </small>
+                </div>
+                <Segmented
+                  value={uiSettings.content_width}
+                  options={[
+                    { id: "comfortable", label: "Comfortable" },
+                    { id: "wide", label: "Wide" },
+                    { id: "full", label: "Full" },
+                  ]}
+                  onChange={(v) => onUiSettingsChange({ ...uiSettings, content_width: v })}
+                  ariaLabel="Content width"
+                />
+              </div>
               <div className="ap-row">
                 <div className="ap-row-label">
                   <span>Interface size</span>

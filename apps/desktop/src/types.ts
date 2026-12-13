@@ -40,16 +40,21 @@ export interface UiSettings {
   dark_theme: string;
   /** percent: one of UI_SCALES */
   ui_scale: number;
+  /** Chat / Cowork reading column */
+  content_width: ContentWidth;
   notifications: boolean;
 }
 
 export const UI_SCALES = [90, 100, 110, 125, 150] as const;
+
+export type ContentWidth = "comfortable" | "wide" | "full";
 
 export const DEFAULT_UI_SETTINGS: UiSettings = {
   follow_system_theme: false,
   light_theme: "paper-light",
   dark_theme: "obsidian-dark",
   ui_scale: 100,
+  content_width: "comfortable",
   notifications: true,
 };
 
@@ -749,6 +754,28 @@ export interface CoworkStep {
   actions: string[];
   started_at: number | null;
   finished_at: number | null;
+  /** extra instructions for this step, e.g. a verification fix's error summary */
+  detail?: string | null;
+}
+
+export interface VerifyResult {
+  command: string;
+  success: boolean;
+  exit_code: number | null;
+  timed_out: boolean;
+  duration_ms: number;
+  output_tail: string;
+}
+
+/** The Cowork verification gate's latest result */
+export interface VerificationState {
+  status: "running" | "passed" | "failed" | "fixing" | "skipped";
+  /** "file" = .omegaz/verify.toml, "detected" = from Cargo.toml / package.json */
+  source: "file" | "detected";
+  runs: number;
+  max_fix_attempts: number;
+  results: VerifyResult[];
+  note?: string | null;
 }
 
 export interface CoworkTask {
@@ -770,6 +797,7 @@ export interface CoworkTask {
   /** the private copy the agent works in, once the first step ran */
   sandbox?: SandboxInfo | null;
   review_log?: ReviewEntry[];
+  verification?: VerificationState | null;
   created_at: number;
   updated_at: number;
 }
@@ -867,4 +895,62 @@ export interface CoworkLiveRun {
   error: string | null;
   /** how the last run ended */
   finishedReason: string | null;
+}
+
+// ---------- Deep research (crates/omegaz-core/src/research/pipeline.rs) ----------
+
+export interface SubQuestion {
+  id: number;
+  question: string;
+  queries: string[];
+}
+
+export interface ReportSource {
+  number: number;
+  url: string;
+  title: string;
+  excerpt: string;
+}
+
+export interface ResearchReport {
+  question: string;
+  /** report Markdown, including a generated "## Sources" section */
+  markdown: string;
+  sub_questions: SubQuestion[];
+  sources: ReportSource[];
+  evidence_count: number;
+  critic_rounds: number;
+  open_gaps: string[];
+  warnings: string[];
+}
+
+export type ResearchEvent =
+  | { kind: "planned"; subQuestions: SubQuestion[] }
+  | { kind: "searching"; subQuestionId: number; query: string }
+  | { kind: "reading"; subQuestionId: number; url: string }
+  | { kind: "extracted"; subQuestionId: number; claims: number }
+  | { kind: "critic"; round: number; gaps: string[] }
+  | { kind: "followUp"; subQuestions: SubQuestion[] }
+  | { kind: "writing" }
+  | { kind: "warning"; message: string };
+
+export interface DeepResearchRequest {
+  profile: string;
+  question: string;
+  providerOverride?: string | null;
+  modelOverride?: string | null;
+}
+
+export interface DeepResearchResult {
+  report: ResearchReport;
+  searchProvider: string;
+  provider: string;
+  model: string;
+  durationMs: number;
+  redactions: number;
+}
+
+export interface ResearchStatus {
+  searchProvider: string | null;
+  problem: string | null;
 }

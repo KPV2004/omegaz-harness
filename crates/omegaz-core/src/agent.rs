@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::time::Instant;
 
 use anyhow::Result;
@@ -11,12 +12,62 @@ use crate::tools::{ToolCall, ToolRegistry, parse_tool_call};
 #[derive(Debug, Clone)]
 pub struct AgentConfig {
     pub max_steps: usize,
+    /// Loop guard: the same tool with the same input may run this many times in one turn;
+    /// further identical calls are blocked and the model is told to change approach.
+    pub max_repeated_calls: usize,
+    /// Output budget: a tool result longer than this (in chars) is cut to its head and
+    /// tail before it goes back into the conversation, so one noisy command can't flood
+    /// the context. The UI still gets the full output.
+    pub max_tool_output_chars: usize,
 }
 
 impl Default for AgentConfig {
     fn default() -> Self {
-        Self { max_steps: 4 }
+        Self {
+            max_steps: 4,
+            max_repeated_calls: 2,
+            max_tool_output_chars: 8_000,
+        }
     }
+}
+
+/// Fits a tool result into `limit` chars for the model: keeps the first 25% and the last
+/// 75% (errors and summaries are usually at the end) and says how many lines were cut.
+/// Failed runs get labelled stdout / stderr sections, both inside the same budget.
+pub fn truncate_tool_output(stdout: &str, stderr: &str, success: bool, limit: usize) -> String {
+    let body = if success {
+        stdout.trim().to_string()
+    } else {
+        format!(
+            "exit_ok=false\nstdout:\n{}\nstderr:\n{}",
+            stdout.trim(),
+            stderr.trim()
+        )
+    };
+    truncate_middle(&body, limit)
+}
+
+/// Cuts the middle out of `text` so it fits in `limit` chars (head 25%, tail 75%),
+/// on char boundaries, with a marker saying how many lines were dropped.
+pub fn truncate_middle(text: &str, limit: usize) -> String {
+    let total = text.chars().count();
+    if total <= limit || limit == 0 {
+        return text.to_string();
+    }
+    let head_len = limit / 4;
+    let tail_len = limit - head_len;
+    let head: String = text.chars().take(head_len).collect();
+    let tail: String = text.chars().skip(total - tail_len).collect();
+    let cut: String = text
+        .chars()
+        .skip(head_len)
+        .take(total - head_len - tail_len)
+        .collect();
+    let cut_lines = cut.lines().count().max(1);
+    format!(
+        "{head}\n[... {cut_lines} lines ({} chars) truncated: output over the {limit}-char budget ...]\n{tail}",
+        total - head_len - tail_len
+    )
 }
 
 /// บันทึกรายละเอียดการเรียก tool แต่ละขั้นใน Agent Loop
@@ -132,6 +183,8 @@ where
     };
 
     let max_steps = config.max_steps.max(1);
+    // loop guard: how often each (tool, input) pair ran in this turn
+    let mut call_counts: HashMap<(String, String), usize> = HashMap::new();
     let mut tools_used = Vec::new();
     let mut steps = Vec::new();
     let mut last_text = String::new();
@@ -194,6 +247,41 @@ where
                 format!("{} {}", spec.command, spec.args.join(" "))
             };
 
+            let seen = call_counts
+                .entry((call.name.clone(), call.input.clone()))
+                .or_insert(0);
+            *seen += 1;
+            if *seen > config.max_repeated_calls.max(1) {
+                let msg = format!(
+                    "Blocked: '{}' was already called {} times with this exact input in this turn. \
+                     Running it again would give the same result. Use what you have, try a \
+                     different input or tool, or give your final answer.",
+                    call.name,
+                    *seen - 1
+                );
+                let agent_step = AgentStep {
+                    step_index: step,
+                    tool_name: call.name.clone(),
+                    command: command_str,
+                    input: call.input.clone(),
+                    stdout: String::new(),
+                    stderr: msg.clone(),
+                    success: false,
+                    duration_ms: 0,
+                    status: "repeated".to_string(),
+                };
+                on_step(&agent_step);
+                steps.push(agent_step);
+                history.push(Message {
+                    role: Role::User,
+                    content: format!(
+                        "<tool_result name=\"{}\" status=\"blocked\">{}</tool_result>",
+                        call.name, msg
+                    ),
+                });
+                continue;
+            }
+
             if spec.require_approval && !approve(spec, &call) {
                 let denied_msg = format!("User denied execution of tool '{}'", call.name);
                 let agent_step = AgentStep {
@@ -240,15 +328,12 @@ where
                     on_step(&agent_step);
                     steps.push(agent_step);
 
-                    let body = if output.success {
-                        output.stdout.trim().to_string()
-                    } else {
-                        format!(
-                            "exit_ok=false\nstdout:\n{}\nstderr:\n{}",
-                            output.stdout.trim(),
-                            output.stderr.trim()
-                        )
-                    };
+                    let body = truncate_tool_output(
+                        &output.stdout,
+                        &output.stderr,
+                        output.success,
+                        config.max_tool_output_chars,
+                    );
                     history.push(Message {
                         role: Role::User,
                         content: format!(
@@ -445,6 +530,115 @@ mod tests {
         assert_eq!(result.steps.len(), 1);
         assert_eq!(result.steps[0].status, "denied");
         assert!(!result.steps[0].success);
+    }
+
+    #[test]
+    fn truncate_middle_keeps_head_and_tail_and_reports_the_cut() {
+        let short = "fits";
+        assert_eq!(truncate_middle(short, 100), short);
+
+        let text: String = (0..1000).map(|i| format!("line {i}\n")).collect();
+        let out = truncate_middle(&text, 400);
+        assert!(out.starts_with("line 0\n"), "head kept");
+        assert!(out.trim_end().ends_with("line 999"), "tail kept");
+        assert!(out.contains("lines ("), "cut is reported");
+        // budget plus the marker line, nothing more
+        assert!(out.chars().count() < 400 + 120);
+        // the tail gets three times the head's share
+        let marker = out.find("[...").unwrap();
+        let after = out.len() - out[marker..].find(']').unwrap() - marker;
+        assert!(after > marker * 2);
+    }
+
+    #[test]
+    fn truncate_middle_respects_char_boundaries() {
+        let thai = "ก".repeat(5000);
+        let out = truncate_middle(&thai, 100);
+        assert!(out.contains("truncated"));
+        assert!(out.starts_with('ก') && out.ends_with('ก'));
+    }
+
+    #[test]
+    fn failed_tool_output_keeps_both_sections_labelled() {
+        let out = truncate_tool_output("partial", "boom", false, 8_000);
+        assert!(out.contains("exit_ok=false"));
+        assert!(out.contains("stdout:\npartial"));
+        assert!(out.contains("stderr:\nboom"));
+    }
+
+    #[tokio::test]
+    async fn loop_guard_blocks_identical_calls_past_the_limit() {
+        let call = "<tool_call>{\"name\":\"say_hi\",\"input\":\"same\"}</tool_call>";
+        let provider = MockProvider::new(vec![call, call, call, "Giving up on the tool."]);
+        let registry = ToolRegistry::new(vec![ModToolSpec {
+            name: "say_hi".to_string(),
+            description: "Print a greeting".to_string(),
+            command: "echo".to_string(),
+            args: vec!["hi".to_string()],
+            require_approval: false,
+        }]);
+        let mut history = vec![Message {
+            role: Role::User,
+            content: "go".to_string(),
+        }];
+        let config = AgentConfig {
+            max_steps: 6,
+            max_repeated_calls: 2,
+            ..AgentConfig::default()
+        };
+
+        let result = run_agent_turn(&provider, "", &mut history, &registry, &config, |_, _| true)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            result.tools_used.len(),
+            2,
+            "third identical call is not run"
+        );
+        assert_eq!(result.steps.len(), 3);
+        assert_eq!(result.steps[2].status, "repeated");
+        let seen = provider.seen_histories.lock().unwrap();
+        let feedback = &seen[3].last().unwrap().content;
+        assert!(feedback.contains("status=\"blocked\""));
+        assert_eq!(result.final_text, "Giving up on the tool.");
+    }
+
+    #[tokio::test]
+    async fn long_tool_output_is_truncated_for_the_model_but_not_for_the_ui() {
+        let provider = MockProvider::new(vec![
+            "<tool_call>{\"name\":\"spam\",\"input\":\"\"}</tool_call>",
+            "done",
+        ]);
+        let registry = ToolRegistry::new(vec![ModToolSpec {
+            name: "spam".to_string(),
+            description: "lots of output".to_string(),
+            command: "sh".to_string(),
+            args: vec!["-c".to_string(), "seq 1 5000".to_string()],
+            require_approval: false,
+        }]);
+        let mut history = vec![Message {
+            role: Role::User,
+            content: "go".to_string(),
+        }];
+        let config = AgentConfig {
+            max_tool_output_chars: 500,
+            ..AgentConfig::default()
+        };
+
+        let result = run_agent_turn(&provider, "", &mut history, &registry, &config, |_, _| true)
+            .await
+            .unwrap();
+
+        assert!(
+            result.steps[0].stdout.contains("\n2500\n"),
+            "UI keeps the full output"
+        );
+        let seen = provider.seen_histories.lock().unwrap();
+        let fed_back = &seen[1].last().unwrap().content;
+        assert!(fed_back.contains("truncated"));
+        assert!(fed_back.contains("5000"), "tail kept");
+        assert!(!fed_back.contains("\n2500\n"), "middle cut");
     }
 
     struct StreamingMockProvider {

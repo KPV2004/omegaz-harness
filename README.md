@@ -35,6 +35,8 @@ Agent CLIs are powerful, but each one has its own login, its own config, its own
 - **Workspace folder** per profile; agents run inside it, and proposed diffs get an **Apply / Undo** button (`git apply`, all-or-nothing).
 - `@` mentions for mods and files, `/` commands, **Knowledge** toggle for retrieval from your notes.
 - **Esc** stops a running answer, like the Stop button.
+- Model APIs (Ollama, Anthropic, OpenAI, Gemini) get read-only **dev tools** in the workspace (`read_file_range`, `search_code`, `git_status` / `git_diff` / `git_log`) and the project's `AGENTS.md`. CLI agents already bring their own.
+- The agent loop stops identical repeated tool calls, and cuts very long tool output down to its start and end before the model sees it.
 
 ### Allow / Deny, safely
 - A permission card never steals a plain Enter: it doesn't take focus while you are typing, and **⌘Enter** (Ctrl+Enter) allows, **Esc** denies.
@@ -46,7 +48,8 @@ Agent CLIs are powerful, but each one has its own login, its own config, its own
 1. **Brief** – describe the goal, pick the folder, agent and rules (or start from a template for coding, data/SQL, research or learning).
 2. **Plan** – the agent proposes steps; edit, reorder or add steps before starting.
 3. **Work** – steps run in the **background** (switch pages, it keeps going) inside a **sandbox copy** of your project. Steer it mid-way, pause or stop at any time. The status shows **Waiting for you** while a permission prompt is open, and a system notification tells you when it needs you (can be turned off in Settings → General).
-4. **Review** – every changed file as a diff: **Apply** or **Discard** one by one (a discard can be undone for a few seconds). If you edited a file meanwhile, omegaZ reports a conflict instead of overwriting it.
+4. **Verify** – if the sandbox changed, the project's checks run there: `.omegaz/verify.toml` in your project, or detected (`cargo test`, `npm test` / `npm run build`). Each command asks first. A failure becomes a "fix" step with the error summary, up to 2 attempts.
+5. **Review** – the verification result, then every changed file as a diff: **Apply** or **Discard** one by one (a discard can be undone for a few seconds). If you edited a file meanwhile, omegaZ reports a conflict instead of overwriting it.
 
 | Plan | Review |
 |---|---|
@@ -64,6 +67,12 @@ Agent CLIs are powerful, but each one has its own login, its own config, its own
 - Tools from GitHub mods always ask before running until you trust them, and trust is dropped when an update changes a tool's command. Linked mods follow their manifest, and you can force any tool to **Ask first**.
 - Mod UI panels run isolated: a sandboxed frame with its own Content Security Policy (inline code only, no network).
 
+### Deep research
+- The **Research** page splits a question into sub-questions and researches each on the web **in parallel**: search, read the pages as clean Markdown, keep claims tied to the passage that supports them.
+- A **critic** looks for gaps and asks for more searches (up to 2 rounds), then the report is written from that evidence only, with `[n]` citations and a generated source list.
+- **Save to Knowledge** stores the report (with front matter) in the profile's knowledge folder, so later chats can find it.
+- Search uses Tavily, Brave or Exa: set `TAVILY_API_KEY`, `BRAVE_SEARCH_API_KEY` or `EXA_API_KEY`, or pick one under `[research]` in `config.toml`. Strict profiles can't use web search.
+
 ### Data / SQL, research, learning
 - Read-only SQL with two guards: an AST check (`sqlparser`) that rejects writes and multi-statements, and a read-only SQLite connection. Schema introspection is fed to the model.
 - `summarize` files, PDFs or URLs with clickable `[1]`, `[2]` citations.
@@ -75,7 +84,7 @@ Turns, tokens (in / out / cached), latency and estimated API cost, by provider a
 <p align="center"><img src="docs/screenshots/usage.png" width="700" alt="Usage by provider" /></p>
 
 ### Settings, themes & accessibility
-- **Appearance**: built-in and custom themes (TOML) with accent, wallpaper and glass. **Match system appearance** switches between a light and a dark theme with the OS. **Interface size** from 90% to 150%.
+- **Appearance**: built-in and custom themes (TOML) with accent, wallpaper and glass. **Match system appearance** switches between a light and a dark theme with the OS. **Interface size** from 90% to 150%. **Content width** for Chat and Cowork: Comfortable, Wide or Full.
 - Editing a built-in theme saves a copy; **Reset to default** brings a built-in back. Accent presets meet WCAG AA contrast in both light and dark themes, and the editor shows the contrast of any custom accent.
 - Follows OS settings: **Reduce motion** stops decorative animation, **Reduce transparency** / **Increase contrast** make glass panels solid.
 - **Profiles**: add and remove them in Settings. Closing Settings with unsaved changes asks first.
@@ -161,11 +170,12 @@ Without it, Knowledge falls back to keyword (BM25) search.
 ## Development
 
 ```bash
-cargo fmt --all
-cargo clippy --workspace --all-targets
-cargo test --workspace                      # core + CLI + desktop backend
-cd apps/desktop && npm run build            # typecheck + bundle the UI
+scripts/check.sh          # what CI runs: fmt check, frontend build, clippy, tests
+scripts/check.sh --fast   # fmt check + tests only
+cargo fmt --all           # fix formatting before committing
 ```
+
+Coding agents working in this repo: see [`AGENTS.md`](AGENTS.md).
 
 ### CI / CD
 - **CI** (`.github/workflows/ci.yml`) on every push and pull request: frontend typecheck & build, `cargo fmt --check`, and clippy + tests on Linux and macOS.
@@ -179,7 +189,8 @@ git tag vX.Y.Z && git push origin vX.Y.Z    # then publish the draft release
 - Profiles marked **strict** can only use the providers you list. With none chosen, a default list applies: Ollama and the CLI agents.
 - API keys, tokens and passwords you type (chat messages, Cowork goals, rules, guidance and plan steps) are replaced with a placeholder before they are sent, in every profile. Files an agent opens by itself are not filtered.
 - CLI agents run with your local credentials, in the folder you choose. File writes and commands ask first; "Always allow" rules are scoped per profile (shell commands by their first two words, never for chained commands) and can be removed in Settings → Permissions.
-- Cowork sandboxes live in `~/.omegaz/cowork/sandboxes/` and are deleted when you finish a task.
+- Cowork sandboxes live in `~/.omegaz/cowork/sandboxes/` and are deleted when you finish a task. Verification reads `.omegaz/verify.toml` from your real project, never from the sandbox the agent can edit.
+- Deep research sends search queries to the search provider you configure, and fetches the pages it finds.
 
 ---
 

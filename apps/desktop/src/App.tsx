@@ -10,6 +10,7 @@ import { KnowledgeView } from "./components/KnowledgeView";
 import { QuickAskModal } from "./components/QuickAskModal";
 import { SettingsModal } from "./components/SettingsModal";
 import { SettingsView } from "./components/SettingsView";
+import { ResearchView } from "./components/ResearchView";
 import { Sidebar, type WorkspaceView } from "./components/Sidebar";
 import { UsagePanel } from "./components/UsagePanel";
 import { WorkbenchView } from "./components/WorkbenchView";
@@ -1466,6 +1467,11 @@ export function App() {
     void applyUiScale(uiSettings.ui_scale, isTauri);
   }, [uiSettings.ui_scale, isTauri]);
 
+  // styles.css picks --content-max from this attribute
+  useEffect(() => {
+    document.documentElement.dataset.contentWidth = uiSettings.content_width;
+  }, [uiSettings.content_width]);
+
   // Closing Settings drops any unsaved theme preview: the app goes back to the saved theme
   // instead of looking customised until the next launch.
   const closeSettings = useCallback(() => {
@@ -1832,6 +1838,8 @@ export function App() {
           />
         ) : activeTab === "workbench" ? (
           <WorkbenchView activeProfile={activeProfile} isTauri={isTauri} />
+        ) : activeTab === "research" ? (
+          <ResearchView profile={selectedProfile} isTauri={isTauri} />
         ) : activeTab === "knowledge" ? (
           <KnowledgeView
             profile={selectedProfile}

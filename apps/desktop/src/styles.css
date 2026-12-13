@@ -1,4 +1,8 @@
 :root {
+  /* Reading column for Chat and Cowork: 780px on small windows, growing with the window
+     up to 1040px, so wide screens don't leave huge empty margins. Prose past ~1040px
+     gets hard to read (lines too long), so it stops there. */
+  --content-max: clamp(780px, calc(100vw - 560px), 1040px);
   color-scheme: dark;
 
   --bg-app: #0e0f11;
@@ -61,6 +65,15 @@
   --shadow-modal: 0 1px 0 rgba(255, 255, 255, 0.06) inset,
     0 20px 56px rgba(0, 0, 0, 0.52),
     0 4px 16px rgba(0, 0, 0, 0.28);
+}
+
+/* Settings → Appearance → Content width ("comfortable" is the default above) */
+:root[data-content-width="wide"] {
+  --content-max: clamp(780px, calc(100vw - 400px), 1440px);
+}
+:root[data-content-width="full"] {
+  /* the column still keeps its own padding; the page padding gives the edge gap */
+  --content-max: 100vw;
 }
 
 :root[data-theme-mode="light"] {
@@ -921,7 +934,7 @@ textarea:focus-visible {
 
 .chat-banners {
   width: 100%;
-  max-width: 780px;
+  max-width: var(--content-max);
   margin: 12px auto 0;
   padding: 0 24px;
   display: flex;
@@ -1033,7 +1046,7 @@ textarea:focus-visible {
 }
 
 .chat-thread {
-  max-width: 780px;
+  max-width: var(--content-max);
   width: 100%;
   margin: 0 auto;
   display: flex;
@@ -1257,7 +1270,7 @@ textarea:focus-visible {
 }
 
 .composer-box {
-  max-width: 780px;
+  max-width: var(--content-max);
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -5167,7 +5180,7 @@ textarea:focus-visible {
 .composer-anchor {
   position: relative;
   width: 100%;
-  max-width: 780px;
+  max-width: var(--content-max);
   margin: 0 auto;
 }
 
@@ -10003,7 +10016,7 @@ button.kb-chip-project:hover {
   min-height: 0;
   overflow-y: auto;
   width: 100%;
-  max-width: 780px;
+  max-width: var(--content-max);
   margin: 0 auto;
   padding: 24px 24px 28px;
 }
@@ -10274,7 +10287,8 @@ button.kb-chip-project:hover {
 
 .cw-steer-bar {
   width: 100%;
-  max-width: 732px;
+  /* lines up with the Cowork column's content (its 24px side padding) */
+  max-width: calc(var(--content-max) - 48px);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -12323,3 +12337,105 @@ button.kb-chip-project:hover {
 @media (max-width: 640px) {
   .managed-note { margin-left: 0; }
 }
+
+/* ---------- Cowork verification gate ---------- */
+.cw-verify {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-default);
+  background: var(--glass-surface);
+  font-size: 12.5px;
+}
+.cw-verify.is-passed { border-color: var(--status-ok-border); }
+.cw-verify.is-failed { border-color: var(--status-err-border); }
+.cw-verify.is-fixing,
+.cw-verify.is-skipped { border-color: var(--status-warn-border); }
+.cw-verify-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cw-verify-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.cw-verify-status { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--text-primary); }
+.cw-verify.is-passed .cw-verify-status { color: var(--status-ok-text); }
+.cw-verify.is-failed .cw-verify-status { color: var(--status-err-text); }
+.cw-verify.is-fixing .cw-verify-status,
+.cw-verify.is-skipped .cw-verify-status { color: var(--status-warn-text); }
+.cw-verify-meta { margin-left: auto; font-size: 11.5px; color: var(--text-muted); }
+.cw-verify-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.cw-verify-cmd { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cw-verify-cmd code { font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; }
+.cw-verify-row.is-ok .icon { color: var(--status-ok); }
+.cw-verify-row.is-bad .icon { color: var(--status-err); }
+.cw-verify-output { margin: 6px 0 0 20px; }
+.cw-verify-output > summary { cursor: pointer; font-size: 11.5px; color: var(--text-secondary); }
+.cw-verify-output pre {
+  margin: 6px 0 0;
+  max-height: 260px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+.cw-verify-note { margin: 8px 0 0; font-size: 12px; color: var(--text-secondary); }
+
+/* ---------- Deep research page ---------- */
+.research-container {
+  max-width: var(--content-max);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.research-title { margin: 0 0 6px; font-size: 20px; font-weight: 600; color: var(--text-primary); }
+.research-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: var(--glass-surface);
+}
+.research-input { width: 100%; resize: vertical; min-height: 72px; font: inherit; line-height: 1.5; }
+.research-form-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.research-form-foot .card-desc { margin: 0 auto 0 0; }
+.research-progress {
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--glass-surface);
+}
+.research-phase { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-primary); margin-bottom: 10px; }
+.research-subs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.research-sub-q { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-primary); }
+.research-subs li.is-done .research-sub-q .icon { color: var(--status-ok); }
+.research-sub-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 4px 0 0 20px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.research-host { font-family: var(--font-mono); }
+.research-critic { margin: 10px 0 0; font-size: 12px; color: var(--text-secondary); }
+.research-report {
+  padding: 16px 18px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: var(--glass-surface);
+}
+.research-report-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.research-report-bar .card-desc { margin: 0 auto 0 0; }
+.research-saved { margin: 0 0 12px; }
+.research-saved code { overflow-wrap: anywhere; }
+.research-report .install-alert p { margin: 0; }
+.research-report .install-alert { margin-bottom: 12px; display: flex; flex-direction: column; gap: 4px; }
