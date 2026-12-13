@@ -481,13 +481,20 @@ export function SettingsView({
     }
   }, [subTab, draft, isTauri, ensureProviderModels]);
 
-  // Sync studio draft when activeTheme changes externally and user isn't editing
+  // Sync studio draft when themes update from disk (hot-reload) and user isn't editing
   useEffect(() => {
-    if (!activeTheme) return;
+    if (isPreviewDirty) return;
     if (!themeDraft) {
-      setThemeDraft(cloneTheme(activeTheme));
+      if (activeTheme) setThemeDraft(cloneTheme(activeTheme));
+      return;
     }
-  }, [activeTheme, themeDraft]);
+    const updated =
+      themes.find((t) => t.id === themeDraft.id) ?? activeTheme ?? null;
+    if (!updated) return;
+    if (JSON.stringify(updated) !== JSON.stringify(themeDraft)) {
+      setThemeDraft(cloneTheme(updated));
+    }
+  }, [themes, activeTheme, isPreviewDirty, themeDraft]);
 
   // The shown theme changed from outside the editor (OS switched light/dark, a light/dark
   // slot was picked): follow it, unless there is an unsaved preview to keep.
@@ -665,7 +672,13 @@ export function SettingsView({
       const refreshed = await saveTheme(normalizedTheme);
       setThemeDraft(cloneTheme(normalizedTheme));
       setIsPreviewDirty(false);
-      onThemesUpdated(refreshed, normalizedTheme.id);
+      const shouldActivateNow =
+        !uiSettings.follow_system_theme ||
+        (normalizedTheme.mode === "light") === !systemDark;
+      onThemesUpdated(
+        refreshed,
+        shouldActivateNow ? normalizedTheme.id : activeThemeId
+      );
       onSelectTheme(normalizedTheme);
       setSavedToast(
         `Saved theme "${normalizedTheme.name}" to ${homeDir}/themes/${sanitizedId}.toml`

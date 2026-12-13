@@ -6,6 +6,7 @@ mod mod_market;
 mod permissions;
 mod research_cmd;
 mod shell_path;
+mod watcher;
 
 use tauri::{Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
@@ -19,6 +20,7 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
+            watcher::start(app.handle().clone());
             if let Err(err) = app.global_shortcut().on_shortcut(
                 "CmdOrCtrl+Shift+Space",
                 |app_handle, _shortcut, event| {

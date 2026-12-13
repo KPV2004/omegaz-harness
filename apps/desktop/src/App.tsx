@@ -151,6 +151,7 @@ export function App() {
   const [providers, setProviders] = useState<DetectedCliProvider[]>([]);
   const [apiProviders, setApiProviders] = useState<ApiProviderStatusDto[]>([]);
   const [mods, setMods] = useState<ModSummaryDto[]>([]);
+  const [modsRevision, setModsRevision] = useState(0);
   const [themes, setThemes] = useState<ThemeDefinition[]>(FALLBACK_THEMES);
   const [activeThemeId, setActiveThemeId] = useState<string>(DEFAULT_THEME_ID);
   // config `theme` (the manual choice) and `[ui]`; with follow_system_theme on, the
@@ -334,12 +335,10 @@ export function App() {
         return info.default_profile || info.profiles[0]?.name || null;
       });
 
-      setSelectedMod((prev) => {
-        if (prev && detectedMods.some((m) => m.name === prev)) {
-          return prev;
-        }
-        return prev;
-      });
+      setSelectedMod((prev) =>
+        prev && detectedMods.some((m) => m.name === prev) ? prev : null
+      );
+      setModsRevision((rev) => rev + 1);
     } catch (err) {
       setLoadError(formatIpcError(err));
     } finally {
@@ -1423,6 +1422,11 @@ export function App() {
         if ((theme.mode === "light") === !prefersDark()) {
           setActiveThemeId(theme.id);
           applyThemeToDocument(theme);
+        } else {
+          const currentActive = themeStateRef.current.themes.find(
+            (t) => t.id === themeStateRef.current.activeThemeId
+          );
+          if (currentActive) applyThemeToDocument(currentActive);
         }
         await handleUiSettingsChange({ ...ui, [slot]: theme.id });
         return;
@@ -1498,6 +1502,44 @@ export function App() {
     [activeThemeId]
   );
 
+  const reloadThemesLive = useCallback(async () => {
+    if (!isTauri) return;
+    try {
+      const loadedThemes = await listThemes();
+      const effectiveThemes =
+        loadedThemes.length > 0 ? loadedThemes : FALLBACK_THEMES;
+      setThemes(effectiveThemes);
+
+      const { savedThemeId: saved, uiSettings: ui } = themeStateRef.current;
+      const desiredThemeId = resolveThemeId(saved, ui, prefersDark());
+      const matchedTheme =
+        effectiveThemes.find((t) => t.id === desiredThemeId) ??
+        effectiveThemes.find((t) => t.id === DEFAULT_THEME_ID) ??
+        effectiveThemes[0];
+
+      if (matchedTheme) {
+        setActiveThemeId(matchedTheme.id);
+        applyThemeToDocument(matchedTheme);
+      }
+    } catch {
+      // Non-fatal if theme reload fails transiently during a file write
+    }
+  }, [isTauri]);
+
+  const reloadModsLive = useCallback(async () => {
+    if (!isTauri) return;
+    try {
+      const detectedMods = await listMods();
+      setMods(detectedMods);
+      setSelectedMod((prev) =>
+        prev && detectedMods.some((m) => m.name === prev) ? prev : null
+      );
+      setModsRevision((rev) => rev + 1);
+    } catch {
+      // Non-fatal if mod reload fails transiently during a file write
+    }
+  }, [isTauri]);
+
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1";
@@ -1567,6 +1609,48 @@ export function App() {
       }
     };
   }, [isTauri]);
+
+  useEffect(() => {
+    if (!isTauri) return;
+    let active = true;
+    const unlisteners: (() => void)[] = [];
+
+    const register = (eventName: string, handler: () => void) => {
+      void listen(eventName, () => {
+        if (active) handler();
+      }).then((unlisten) => {
+        if (!active) {
+          unlisten();
+        } else {
+          unlisteners.push(unlisten);
+        }
+      });
+    };
+
+    register("omegaz://themes-changed", () => void reloadThemesLive());
+    register("omegaz://mods-changed", () => void reloadModsLive());
+
+    return () => {
+      active = false;
+      for (const unlisten of unlisteners) {
+        unlisten();
+      }
+    };
+  }, [isTauri, reloadThemesLive, reloadModsLive]);
+
+  useEffect(() => {
+    if (!isTauri) return;
+    let lastReloadAt = 0;
+    const handleFocus = () => {
+      const now = Date.now();
+      if (now - lastReloadAt < 2000) return;
+      lastReloadAt = now;
+      void reloadThemesLive();
+      void reloadModsLive();
+    };
+    window.addEventListener("focus", handleFocus);
+    return () => window.removeEventListener("focus", handleFocus);
+  }, [isTauri, reloadThemesLive, reloadModsLive]);
 
   const activeTheme = useMemo(
     () => themes.find((t) => t.id === activeThemeId) ?? themes[0] ?? null,
@@ -1817,6 +1901,7 @@ export function App() {
         ) : activeTab === "mods" ? (
           <ModsView
             mods={mods}
+            modsRevision={modsRevision}
             selectedMod={selectedMod}
             isTauri={isTauri}
             onSelectMod={setSelectedMod}
