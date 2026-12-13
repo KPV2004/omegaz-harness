@@ -1,4 +1,8 @@
 :root {
+  /* Reading column for Chat and Cowork: 780px on small windows, growing with the window
+     up to 1040px, so wide screens don't leave huge empty margins. Prose past ~1040px
+     gets hard to read (lines too long), so it stops there. */
+  --content-max: clamp(780px, calc(100vw - 560px), 1040px);
   color-scheme: dark;
 
   --bg-app: #0e0f11;
@@ -61,6 +65,15 @@
   --shadow-modal: 0 1px 0 rgba(255, 255, 255, 0.06) inset,
     0 20px 56px rgba(0, 0, 0, 0.52),
     0 4px 16px rgba(0, 0, 0, 0.28);
+}
+
+/* Settings → Appearance → Content width ("comfortable" is the default above) */
+:root[data-content-width="wide"] {
+  --content-max: clamp(780px, calc(100vw - 400px), 1440px);
+}
+:root[data-content-width="full"] {
+  /* the column still keeps its own padding; the page padding gives the edge gap */
+  --content-max: 100vw;
 }
 
 :root[data-theme-mode="light"] {
@@ -921,7 +934,7 @@ textarea:focus-visible {
 
 .chat-banners {
   width: 100%;
-  max-width: 780px;
+  max-width: var(--content-max);
   margin: 12px auto 0;
   padding: 0 24px;
   display: flex;
@@ -1033,7 +1046,7 @@ textarea:focus-visible {
 }
 
 .chat-thread {
-  max-width: 780px;
+  max-width: var(--content-max);
   width: 100%;
   margin: 0 auto;
   display: flex;
@@ -1257,7 +1270,7 @@ textarea:focus-visible {
 }
 
 .composer-box {
-  max-width: 780px;
+  max-width: var(--content-max);
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -5167,7 +5180,7 @@ textarea:focus-visible {
 .composer-anchor {
   position: relative;
   width: 100%;
-  max-width: 780px;
+  max-width: var(--content-max);
   margin: 0 auto;
 }
 
@@ -10003,7 +10016,7 @@ button.kb-chip-project:hover {
   min-height: 0;
   overflow-y: auto;
   width: 100%;
-  max-width: 780px;
+  max-width: var(--content-max);
   margin: 0 auto;
   padding: 24px 24px 28px;
 }
@@ -10274,7 +10287,8 @@ button.kb-chip-project:hover {
 
 .cw-steer-bar {
   width: 100%;
-  max-width: 732px;
+  /* lines up with the Cowork column's content (its 24px side padding) */
+  max-width: calc(var(--content-max) - 48px);
   display: flex;
   align-items: center;
   gap: 8px;

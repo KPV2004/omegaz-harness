@@ -1467,6 +1467,11 @@ export function App() {
     void applyUiScale(uiSettings.ui_scale, isTauri);
   }, [uiSettings.ui_scale, isTauri]);
 
+  // styles.css picks --content-max from this attribute
+  useEffect(() => {
+    document.documentElement.dataset.contentWidth = uiSettings.content_width;
+  }, [uiSettings.content_width]);
+
   // Closing Settings drops any unsaved theme preview: the app goes back to the saved theme
   // instead of looking customised until the next launch.
   const closeSettings = useCallback(() => {

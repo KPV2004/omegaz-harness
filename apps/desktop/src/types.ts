@@ -40,16 +40,21 @@ export interface UiSettings {
   dark_theme: string;
   /** percent: one of UI_SCALES */
   ui_scale: number;
+  /** Chat / Cowork reading column */
+  content_width: ContentWidth;
   notifications: boolean;
 }
 
 export const UI_SCALES = [90, 100, 110, 125, 150] as const;
+
+export type ContentWidth = "comfortable" | "wide" | "full";
 
 export const DEFAULT_UI_SETTINGS: UiSettings = {
   follow_system_theme: false,
   light_theme: "paper-light",
   dark_theme: "obsidian-dark",
   ui_scale: 100,
+  content_width: "comfortable",
   notifications: true,
 };
 
