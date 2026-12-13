@@ -51,11 +51,11 @@ impl OpenCodeProvider {
     fn acp_command(&self) -> AcpCommand {
         let mut cmd = Command::new("opencode");
         cmd.arg("acp");
-        // OpenCode allows edits / commands by default; make them ask (merged over the
-        // user's own config) so the app's Allow / Deny prompt decides
+        // OpenCode allows edits / commands by default; make non-read tools ask
+        // (merged over the user's own config) so the app's Allow / Deny prompt decides
         cmd.env(
             "OPENCODE_CONFIG_CONTENT",
-            r#"{"permission":{"edit":"ask","bash":"ask","webfetch":"ask"}}"#,
+            r#"{"permission":{"*":"ask","read":"allow","grep":"allow","glob":"allow","list":"allow","edit":"ask","bash":"ask","webfetch":"ask","websearch":"ask","external_directory":"ask","subagent":"ask"}}"#,
         );
         AcpCommand {
             label: "opencode",
@@ -126,5 +126,59 @@ impl LlmProvider for OpenCodeProvider {
     fn set_permission_handler(&mut self, handler: PermissionHandler) -> bool {
         self.permission = Some(handler);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn acp_command_sets_default_ask_permission_config() {
+        let provider = OpenCodeProvider::new("auto".to_string());
+        let acp = provider.acp_command();
+        let config_val = acp
+            .cmd
+            .as_std()
+            .get_envs()
+            .find_map(|(k, v)| {
+                if k == OsStr::new("OPENCODE_CONFIG_CONTENT") {
+                    v.and_then(|s| s.to_str())
+                } else {
+                    None
+                }
+            })
+            .expect("OPENCODE_CONFIG_CONTENT env var should be set");
+
+        let parsed: serde_json::Value =
+            serde_json::from_str(config_val).expect("OPENCODE_CONFIG_CONTENT should be valid JSON");
+        let perms = parsed
+            .get("permission")
+            .and_then(|v| v.as_object())
+            .expect("permission object should exist");
+
+        assert_eq!(perms.get("*").and_then(|v| v.as_str()), Some("ask"));
+        for allowed in ["read", "grep", "glob", "list"] {
+            assert_eq!(
+                perms.get(allowed).and_then(|v| v.as_str()),
+                Some("allow"),
+                "{allowed} should be allowed"
+            );
+        }
+        for asked in [
+            "edit",
+            "bash",
+            "webfetch",
+            "websearch",
+            "external_directory",
+            "subagent",
+        ] {
+            assert_eq!(
+                perms.get(asked).and_then(|v| v.as_str()),
+                Some("ask"),
+                "{asked} should ask"
+            );
+        }
     }
 }

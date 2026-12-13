@@ -2911,6 +2911,10 @@ textarea:focus-visible {
   font-family: var(--font-mono);
   font-size: 11.5px;
   max-width: 210px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .model-menu {
@@ -9717,6 +9721,12 @@ button.kb-chip-project:hover {
   min-width: 0;
 }
 
+.cw-composer-controls .model-picker {
+  min-width: 0;
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+
 .cw-composer-controls .model-trigger {
   height: 28px;
   padding: 0 10px;
@@ -9726,6 +9736,9 @@ button.kb-chip-project:hover {
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 500;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .cw-composer-controls .model-trigger:hover:not(:disabled),
@@ -9740,7 +9753,7 @@ button.kb-chip-project:hover {
 }
 
 .cw-composer-controls .model-trigger-label {
-  max-width: 150px;
+  max-width: 165px;
 }
 
 .cw-folder-wrap {

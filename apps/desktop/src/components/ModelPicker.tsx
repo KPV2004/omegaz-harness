@@ -106,15 +106,28 @@ export function formatModelDisplayName(modelId: string): string {
   if (!trimmed) return "Auto";
   if (trimmed.toLowerCase() === "auto") return "Auto";
 
-  // OpenCode / OpenRouter provider/model format (e.g. google/gemini-2.5-pro)
-  const slashIdx = trimmed.indexOf("/");
-  if (slashIdx > 0 && slashIdx < trimmed.length - 1) {
-    const provider = trimmed.slice(0, slashIdx);
-    const model = trimmed.slice(slashIdx + 1);
-    return `${formatModelSegment(provider)} / ${formatModelSegment(model)}`;
+  // OpenCode / OpenRouter provider/model format (e.g. anyapi/anthropic/claude-sonnet-4-5)
+  if (trimmed.includes("/")) {
+    return trimmed
+      .split("/")
+      .map((part) => formatModelSegment(part))
+      .filter(Boolean)
+      .join(" / ");
   }
 
   return formatModelSegment(trimmed);
+}
+
+/** Compact label for the trigger pill: drops leading provider/router prefixes so the
+ * actual model name stays visible (e.g. "anyapi/anthropic/claude-sonnet-4-5" -> "Claude Sonnet 4.5"). */
+export function formatModelShortName(modelId: string): string {
+  const trimmed = modelId.trim();
+  if (!trimmed || trimmed.toLowerCase() === "auto") return "Auto";
+  const lastSlash = trimmed.lastIndexOf("/");
+  const leaf = lastSlash >= 0 && lastSlash < trimmed.length - 1
+    ? trimmed.slice(lastSlash + 1)
+    : trimmed;
+  return formatModelSegment(leaf) || formatModelDisplayName(trimmed);
 }
 
 export interface ModelGroup {
@@ -338,10 +351,14 @@ export function ModelPicker({
 
   const activeStop = sliderStops[activeSliderIndex] ?? sliderStops[0];
 
-  // Trigger display: clean displayName + single effort chip (never duplicated)
+  // Trigger display: full name for tooltip, compact model leaf for the pill so long
+  // OpenCode prefixes like "anyapi/anthropic/..." don't crowd out the actual model name.
   const triggerDisplayName = activeGroup
     ? activeGroup.displayName
     : formatModelDisplayName(value || "auto");
+  const triggerPillLabel = formatModelShortName(
+    activeGroup ? activeGroup.baseId : value || "auto"
+  );
 
   const triggerEffortChip = useMemo(() => {
     if (isGroupedActive && activeVariantTier) {
@@ -458,7 +475,7 @@ export function ModelPicker({
       >
         <ModelIcon size={13} />
         <span className="provider-trigger-label model-trigger-label">
-          {triggerDisplayName}
+          {triggerPillLabel}
         </span>
         {triggerEffortChip && (
           <span className="model-effort-chip">{triggerEffortChip}</span>

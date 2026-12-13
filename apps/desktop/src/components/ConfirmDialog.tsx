@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useDialogFocus } from "./useDialogFocus";
 
 /**
@@ -65,7 +66,7 @@ export function ConfirmHost() {
     setQueue((q) => q.slice(1));
   };
 
-  return (
+  return createPortal(
     <div
       className="modal-backdrop confirm-backdrop"
       onClick={(e) => {
@@ -111,6 +112,7 @@ export function ConfirmHost() {
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
