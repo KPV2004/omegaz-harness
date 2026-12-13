@@ -908,7 +908,7 @@ export function App() {
       setChatError(null);
       setIsSending(true);
       try {
-        const matches = await searchRepoFiles(searchQuery, 20);
+        const matches = await searchRepoFiles(searchQuery, 20, workspace);
         const assistantTurn: ChatTurn = {
           id: `assistant-${now}-${Math.random().toString(36).slice(2, 7)}`,
           role: "assistant",
@@ -1039,7 +1039,7 @@ export function App() {
           effectiveModName = modOverride;
         }
         if (filePaths.length > 0) {
-          const resolved = await resolveFileMentions(filePaths);
+          const resolved = await resolveFileMentions(filePaths, workspace);
           if (resolved.length > 0) {
             const contextBlocks = resolved.map(
               (f, idx) =>
