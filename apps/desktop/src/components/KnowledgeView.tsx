@@ -1,3 +1,4 @@
+import { confirmDialog } from "./ConfirmDialog";
 import {
   useCallback,
   useEffect,
@@ -30,6 +31,8 @@ import type {
   WikiNodeDto,
   WikiOverviewDto,
 } from "../types";
+import { fileVisual } from "./fileIcons";
+import { useDialogFocus } from "./useDialogFocus";
 import { Icon } from "./Icon";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 
@@ -85,8 +88,10 @@ export function KnowledgeView({
   const [ragLoading, setRagLoading] = useState(false);
   const [ragError, setRagError] = useState<string | null>(null);
 
-  // New Wiki Page inline form
+  // New Wiki Page dialog
   const [newPageOpen, setNewPageOpen] = useState(false);
+  const newPageDialogRef = useRef<HTMLFormElement>(null);
+  const newPageTrapTab = useDialogFocus(newPageDialogRef, newPageOpen);
   const [newPageTitle, setNewPageTitle] = useState("");
   const [newPageScopeMode, setNewPageScopeMode] = useState<"shared" | "project">("shared");
   const [newPageScopeProject, setNewPageScopeProject] = useState("");
@@ -576,11 +581,13 @@ export function KnowledgeView({
 
   const handleDeleteDoc = async (relPath: string, displayTitle: string) => {
     if (!profile) return;
-    if (
-      !window.confirm(`Delete "${displayTitle}" (${relPath}) from ${profile}'s knowledge?`)
-    ) {
-      return;
-    }
+    const ok = await confirmDialog({
+      title: `Delete "${displayTitle}"?`,
+      message: `${relPath} is removed from ${profile}'s knowledge folder and the search index.`,
+      confirmLabel: "Delete",
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await knowledgeDelete(profile, relPath);
       if (selectedPath === relPath) {
@@ -705,14 +712,25 @@ export function KnowledgeView({
   const embeddedCount = files.filter((f) => f.embedded).length;
   const vectorOn = Boolean(emb?.installed) && embeddedCount > 0;
   const totalPages = nodes.length || files.length;
-  const renderedMarkdown = docDetail
-    ? preprocessWikilinks(docDetail.body)
-    : "";
   const activeNode = selectedPath ? nodeByPath.get(selectedPath) ?? null : null;
   const activeDocTitle =
     docDetail?.frontmatter.title ||
     activeNode?.title ||
     (docDetail ? deriveTitleFromPath(docDetail.rel_path) : "");
+  // the header already shows the title: drop a first heading that only repeats it
+  const renderedMarkdown = docDetail
+    ? preprocessWikilinks(stripTitleHeading(docDetail.body, activeDocTitle))
+    : "";
+  const isGeneratedIndex = docDetail?.rel_path.toLowerCase() === "index.md" &&
+    docDetail.body.includes("omegaz:index");
+  const connectionCount = docDetail
+    ? docDetail.backlinks.length +
+      docDetail.wikilinks.length +
+      docDetail.frontmatter.sources.length
+    : 0;
+  const readMinutes = docDetail
+    ? Math.max(1, Math.round(docDetail.body.length / 1100))
+    : 0;
   const activeDocScope =
     docDetail?.frontmatter.scope || activeNode?.scope || "shared";
   const activeDocProjects =
@@ -948,7 +966,7 @@ export function KnowledgeView({
 
       {/* Main Content */}
       {activeTab === "wiki" ? (
-        <div className="kb-wiki-layout">
+        <div className={`kb-wiki-layout ${docDetail && connectionCount > 0 ? "has-inspector" : ""}`}>
           {/* Left Sidebar */}
           <aside className="kb-wiki-sidebar" aria-label="Wiki navigation">
             <form
@@ -993,97 +1011,6 @@ export function KnowledgeView({
               <Icon name="plus" size={13} />
               New Wiki Page
             </button>
-
-            {newPageOpen && (
-              <form
-                className="kb-new-page-form"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void handleCreateWikiPage();
-                }}
-              >
-                <div className="kb-new-page-head">
-                  <span>New Wiki Page</span>
-                  <button
-                    type="button"
-                    className="kb-icon-btn"
-                    onClick={() => setNewPageOpen(false)}
-                    aria-label="Close new page form"
-                  >
-                    <Icon name="x" size={12} />
-                  </button>
-                </div>
-
-                <input
-                  className="kb-input"
-                  placeholder="Page title (e.g. Auth Architecture)"
-                  value={newPageTitle}
-                  onChange={(e) => setNewPageTitle(e.target.value)}
-                  autoFocus
-                  required
-                />
-
-                {newPageTitle.trim() && (
-                  <div className="kb-slug-preview">
-                    wiki/{slugify(newPageTitle.trim())}.md
-                  </div>
-                )}
-
-                <div className="kb-field-row">
-                  <select
-                    className="kb-select"
-                    value={newPageScopeMode}
-                    onChange={(e) =>
-                      setNewPageScopeMode(e.target.value as "shared" | "project")
-                    }
-                    aria-label="Page scope"
-                  >
-                    <option value="shared">shared</option>
-                    <option value="project">project</option>
-                  </select>
-                  {newPageScopeMode === "project" && (
-                    <input
-                      className="kb-input"
-                      placeholder="Project name"
-                      value={newPageScopeProject}
-                      onChange={(e) => setNewPageScopeProject(e.target.value)}
-                      list="kb-projects-datalist"
-                    />
-                  )}
-                </div>
-
-                <input
-                  className="kb-input"
-                  placeholder="Projects (comma-separated)"
-                  value={newPageProjects}
-                  onChange={(e) => setNewPageProjects(e.target.value)}
-                />
-
-                <input
-                  className="kb-input"
-                  placeholder="Tags (comma-separated)"
-                  value={newPageTags}
-                  onChange={(e) => setNewPageTags(e.target.value)}
-                />
-
-                <div className="kb-form-actions">
-                  <button
-                    type="button"
-                    className="kb-btn"
-                    onClick={() => setNewPageOpen(false)}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="kb-btn kb-btn-primary"
-                    disabled={!newPageTitle.trim() || busy !== null}
-                  >
-                    Create
-                  </button>
-                </div>
-              </form>
-            )}
 
             <datalist id="kb-projects-datalist">
               {projects.map((p) => (
@@ -1244,8 +1171,20 @@ export function KnowledgeView({
               <>
                 <div className="kb-doc-header">
                   <div className="kb-doc-meta">
-                    <h3 className="kb-doc-title">{activeDocTitle}</h3>
-                    <span className="kb-doc-path">{docDetail.rel_path}</span>
+                    <h1 className="kb-doc-title">{activeDocTitle}</h1>
+                    <div className="kb-doc-sub">
+                      <code className="kb-doc-path">{docDetail.rel_path}</code>
+                      {activeNode?.updated_at ? (
+                        <span>Updated {relativeTime(activeNode.updated_at)}</span>
+                      ) : null}
+                      <span>{readMinutes} min read</span>
+                    </div>
+                    {isGeneratedIndex && (
+                      <p className="kb-doc-note">
+                        Made by omegaZ from your pages, and updated whenever a page is added, edited or
+                        deleted. Edit the pages, not this list.
+                      </p>
+                    )}
                     <div className="kb-doc-chips">
                       <span className="kb-chip kb-chip-scope">
                         {activeDocScope}
@@ -1292,7 +1231,24 @@ export function KnowledgeView({
                       </>
                     ) : (
                       <>
-                        {docDetail.is_editable && (
+                        <button
+                          type="button"
+                          className="kb-btn kb-btn-primary"
+                          onClick={() =>
+                            onAskAiAboutPage?.({
+                              title: activeDocTitle,
+                              relPath: docDetail.rel_path,
+                              body: docDetail.body,
+                              projects: activeDocProjects,
+                            })
+                          }
+                          disabled={!onAskAiAboutPage}
+                          title="Open a new chat with this page attached"
+                        >
+                          <Icon name="sparkles" size={13} />
+                          Ask AI
+                        </button>
+                        {docDetail.is_editable && !isGeneratedIndex && (
                           <button
                             type="button"
                             className="kb-btn"
@@ -1315,11 +1271,11 @@ export function KnowledgeView({
                           title="Open in default external editor"
                         >
                           <Icon name="external-link" size={13} />
-                          Open Local
+                          Open
                         </button>
-                        <button
+                        {!isGeneratedIndex && <button
                           type="button"
-                          className="kb-btn kb-btn-danger"
+                          className="kb-btn kb-btn-danger-ghost"
                           onClick={() =>
                             void handleDeleteDoc(
                               docDetail.rel_path,
@@ -1330,7 +1286,7 @@ export function KnowledgeView({
                         >
                           <Icon name="trash" size={13} />
                           Delete
-                        </button>
+                        </button>}
                       </>
                     )}
                   </div>
@@ -1426,31 +1382,12 @@ export function KnowledgeView({
           </section>
 
           {/* Right Inspector */}
-          <aside className="kb-wiki-inspector" aria-label="Page inspector">
-            {docDetail ? (
+          {docDetail && connectionCount > 0 && (
+          <aside className="kb-wiki-inspector" aria-label="Connections">
               <>
-                <div className="kb-ask-card">
-                  <button
-                    type="button"
-                    className="kb-btn kb-btn-primary kb-ask-btn"
-                    onClick={() =>
-                      onAskAiAboutPage?.({
-                        title: activeDocTitle,
-                        relPath: docDetail.rel_path,
-                        body: docDetail.body,
-                        projects: activeDocProjects,
-                      })
-                    }
-                    disabled={!onAskAiAboutPage}
-                  >
-                    <Icon name="sparkles" size={14} />
-                    Ask AI about this page
-                  </button>
-                  <p className="kb-ask-hint">
-                    Opens a new chat with this page attached as context.
-                  </p>
-                </div>
+                <div className="kb-inspector-title">Connections</div>
 
+                {docDetail.backlinks.length > 0 && (
                 <section className="kb-inspector-section">
                   <div className="kb-inspector-head">
                     <span>Backlinks</span>
@@ -1481,7 +1418,9 @@ export function KnowledgeView({
                     </ul>
                   )}
                 </section>
+                )}
 
+                {docDetail.wikilinks.length > 0 && (
                 <section className="kb-inspector-section">
                   <div className="kb-inspector-head">
                     <span>Outbound Links</span>
@@ -1516,7 +1455,9 @@ export function KnowledgeView({
                     </div>
                   )}
                 </section>
+                )}
 
+                {docDetail.frontmatter.sources.length > 0 && (
                 <section className="kb-inspector-section">
                   <div className="kb-inspector-head">
                     <span>Linked Sources</span>
@@ -1543,13 +1484,10 @@ export function KnowledgeView({
                     </ul>
                   )}
                 </section>
+                )}
               </>
-            ) : (
-              <div className="kb-inspector-empty">
-                Select a page to see backlinks, wikilinks, and AI actions.
-              </div>
-            )}
           </aside>
+          )}
         </div>
       ) : (
         /* Sources Tab */
@@ -1784,6 +1722,115 @@ export function KnowledgeView({
           </section>
         </div>
       )}
+      {newPageOpen && (
+        <div
+          className="modal-backdrop kb-new-page-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setNewPageOpen(false);
+          }}
+        >
+              <form
+                className="kb-new-page-form"
+                ref={newPageDialogRef}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="kb-new-page-title"
+                tabIndex={-1}
+                onKeyDown={(e) => {
+                  newPageTrapTab(e);
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setNewPageOpen(false);
+                  }
+                }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleCreateWikiPage();
+                }}
+              >
+                <div className="kb-new-page-head">
+                  <span id="kb-new-page-title">New wiki page</span>
+                  <button
+                    type="button"
+                    className="kb-icon-btn"
+                    onClick={() => setNewPageOpen(false)}
+                    aria-label="Close new page form"
+                  >
+                    <Icon name="x" size={12} />
+                  </button>
+                </div>
+
+                <input
+                  className="kb-input"
+                  placeholder="Page title (e.g. Auth Architecture)"
+                  value={newPageTitle}
+                  onChange={(e) => setNewPageTitle(e.target.value)}
+                  autoFocus
+                  required
+                />
+
+                {newPageTitle.trim() && (
+                  <div className="kb-slug-preview">
+                    wiki/{slugify(newPageTitle.trim())}.md
+                  </div>
+                )}
+
+                <div className="kb-field-row">
+                  <select
+                    className="kb-select"
+                    value={newPageScopeMode}
+                    onChange={(e) =>
+                      setNewPageScopeMode(e.target.value as "shared" | "project")
+                    }
+                    aria-label="Page scope"
+                  >
+                    <option value="shared">shared</option>
+                    <option value="project">project</option>
+                  </select>
+                  {newPageScopeMode === "project" && (
+                    <input
+                      className="kb-input"
+                      placeholder="Project name"
+                      value={newPageScopeProject}
+                      onChange={(e) => setNewPageScopeProject(e.target.value)}
+                      list="kb-projects-datalist"
+                    />
+                  )}
+                </div>
+
+                <input
+                  className="kb-input"
+                  placeholder="Projects (comma-separated)"
+                  value={newPageProjects}
+                  onChange={(e) => setNewPageProjects(e.target.value)}
+                />
+
+                <input
+                  className="kb-input"
+                  placeholder="Tags (comma-separated)"
+                  value={newPageTags}
+                  onChange={(e) => setNewPageTags(e.target.value)}
+                />
+
+                <div className="kb-form-actions">
+                  <button
+                    type="button"
+                    className="kb-btn"
+                    onClick={() => setNewPageOpen(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="kb-btn kb-btn-primary"
+                    disabled={!newPageTitle.trim() || busy !== null}
+                  >
+                    Create
+                  </button>
+                </div>
+              </form>
+        </div>
+      )}
     </div>
   );
 }
@@ -1801,45 +1848,71 @@ function NavGroup({
 }) {
   return (
     <div className="kb-nav-group">
-      <div className="kb-nav-group-label">{label}</div>
+      <div className="kb-nav-group-label">
+        {label}
+        <span className="kb-nav-group-count">{nodes.length}</span>
+      </div>
       <ul className="kb-nav-list">
-        {nodes.map((node) => (
-          <li key={node.path}>
-            <button
-              type="button"
-              className={`kb-nav-item ${
-                selectedPath === node.path ? "is-active" : ""
-              }`}
-              onClick={() => onSelect(node.path)}
-            >
-              <div className="kb-nav-item-top">
-                <span className="kb-nav-item-title">{node.title}</span>
+        {nodes.map((node) => {
+          const isIndex = node.path.toLowerCase() === "index.md";
+          const visual = isIndex
+            ? { icon: "book" as const, tone: "md" }
+            : fileVisual(node.path.split("/").pop() ?? node.path);
+          const meta = [
+            node.updated_at ? relativeTime(node.updated_at) : null,
+            node.projects[0] ?? (node.tags[0] ? `#${node.tags[0]}` : null),
+          ].filter(Boolean);
+          return (
+            <li key={node.path}>
+              <button
+                type="button"
+                className={`kb-nav-item ${selectedPath === node.path ? "is-active" : ""} ${
+                  isIndex ? "is-index" : ""
+                }`}
+                onClick={() => onSelect(node.path)}
+                title={node.path}
+                aria-current={selectedPath === node.path ? "page" : undefined}
+              >
+                <span className={`kb-nav-icon cf-tone-${visual.tone}`} aria-hidden="true">
+                  <Icon name={visual.icon} size={14} />
+                </span>
+                <span className="kb-nav-text">
+                  <span className="kb-nav-item-title">{node.title}</span>
+                  {meta.length > 0 && <span className="kb-nav-meta">{meta.join(" · ")}</span>}
+                </span>
                 {node.backlink_count > 0 && (
                   <span
                     className="kb-nav-backlinks"
-                    title={`${node.backlink_count} backlink${
-                      node.backlink_count === 1 ? "" : "s"
-                    }`}
+                    title={`${node.backlink_count} page${node.backlink_count === 1 ? "" : "s"} link here`}
                   >
                     {node.backlink_count}
                   </span>
                 )}
-              </div>
-              {node.projects.length > 0 && (
-                <div className="kb-nav-item-chips">
-                  {node.projects.slice(0, 3).map((p) => (
-                    <span key={p} className="kb-chip kb-chip-project">
-                      {p}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </button>
-          </li>
-        ))}
+              </button>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );
+}
+
+/** "just now", "5m ago", "3h ago", "2d ago", or a date, from Unix seconds. */
+function relativeTime(unixSecs: number): string {
+  const diff = Math.max(0, Date.now() / 1000 - unixSecs);
+  if (diff < 60) return "just now";
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+  if (diff < 86400 * 14) return `${Math.floor(diff / 86400)}d ago`;
+  return new Date(unixSecs * 1000).toLocaleDateString();
+}
+
+/** Body without a leading `# Heading` that only repeats the page title. */
+function stripTitleHeading(body: string, title: string): string {
+  const norm = (t: string) => t.replace(/[*_`]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+  const match = /^\s*#\s+(.+?)\s*(\n|$)/.exec(body);
+  if (match && norm(match[1]) === norm(title)) return body.slice(match[0].length);
+  return body;
 }
 
 /**

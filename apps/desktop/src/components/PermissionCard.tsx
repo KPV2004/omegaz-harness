@@ -184,7 +184,7 @@ export function PermissionCard({
         <span className="perm-resolved-label">{label}</span>
         <span className="perm-resolved-tool">{prompt.tool}</span>
         {target && <code>{target}</code>}
-        {prompt.state === "auto" && <span className="perm-muted">saved rule</span>}
+        {prompt.state === "auto" && <span className="perm-muted">auto-allowed</span>}
       </div>
     );
   }

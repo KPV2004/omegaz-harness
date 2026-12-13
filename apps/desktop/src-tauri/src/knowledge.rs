@@ -363,6 +363,7 @@ pub fn knowledge_write_doc(
     store
         .upsert_wiki_node_and_edges(&rel_norm, &raw, updated_at)
         .map_err(err)?;
+    refresh_wiki_index(&pk.dir);
     store.index_directory(&pk.dir).map_err(err)?;
 
     build_doc_detail(&store, &rel_norm, &abs_path)
@@ -373,6 +374,8 @@ pub fn knowledge_write_doc(
 pub async fn knowledge_sync(profile: String) -> Result<SyncReport, String> {
     let pk = profile_knowledge(&profile)?;
     fs::create_dir_all(&pk.dir).map_err(err)?;
+    // pages may have been added outside the app: keep the index current before indexing
+    refresh_wiki_index(&pk.dir);
     let handle = tokio::runtime::Handle::current();
     tauri::async_runtime::spawn_blocking(move || {
         handle.block_on(async move {
@@ -428,6 +431,7 @@ pub fn knowledge_add_paths(
         }
     }
     if !result.added.is_empty() {
+        refresh_wiki_index(&pk.dir);
         if let Ok(mut store) = KnowledgeStore::open(&pk.db) {
             let _ = store.index_directory(&pk.dir);
         }
@@ -551,7 +555,16 @@ pub fn knowledge_delete(profile: String, path: String) -> Result<(), String> {
     if let Ok(store) = KnowledgeStore::open(&pk.db) {
         let _ = store.remove_document(&abs_path, &rel_path);
     }
+    refresh_wiki_index(&pk.dir);
     Ok(())
+}
+
+/// Keeps the knowledge folder's generated `index.md` current. A failure only means a
+/// stale index, so it is logged, not reported.
+fn refresh_wiki_index(dir: &Path) {
+    if let Err(e) = rag::wiki_index::refresh_index(dir) {
+        tracing::warn!("updating the knowledge index failed: {e:#}");
+    }
 }
 
 /// `ollama pull <embedding model>` so vector search works (about 1.2 GB for bge-m3).

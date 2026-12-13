@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { confirmDialog } from "./ConfirmDialog";
 import {
   coworkChanges,
   coworkFileVersions,
@@ -182,8 +183,18 @@ export function useCoworkFiles({ task, isTauri, agentRunning, refreshKey, onTask
     return Boolean(f?.file && f.draft !== (f.file.content ?? ""));
   };
 
-  const closeTab = (path: string) => {
-    if (isDirty(path) && !window.confirm(`Discard unsaved edits to ${path}?`)) return;
+  const closeTab = async (path: string) => {
+    if (
+      isDirty(path) &&
+      !(await confirmDialog({
+        title: "Discard unsaved edits?",
+        message: `Your changes to ${path} haven't been saved.`,
+        confirmLabel: "Discard",
+        danger: true,
+      }))
+    ) {
+      return;
+    }
     setTabs((t) => {
       const next = t.filter((p) => p !== path);
       if (active === path) setActive(next[next.length - 1] ?? null);

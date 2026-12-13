@@ -2824,15 +2824,30 @@ pub(crate) async fn execute_cowork_step(
         "You are omegaZ (Ωz) Cowork agent executing a step of an approved plan. Stay strictly within the workspace and constraints, follow all steering instructions, and report clear, concise results in Markdown.",
     );
     if let Some(dir) = &sandbox_dir {
+        let perm_note = match task.permission_level {
+            omegaz_core::cowork::PermissionLevel::ReadOnly => {
+                "Read-only mode: do not edit files or run shell commands."
+            }
+            omegaz_core::cowork::PermissionLevel::Ask => {
+                "Every file edit and shell command asks the user for approval."
+            }
+            omegaz_core::cowork::PermissionLevel::Half => {
+                "File edits in the sandbox are allowed without asking; shell commands still ask the user."
+            }
+            omegaz_core::cowork::PermissionLevel::Full => {
+                "File edits and routine commands in the sandbox run without asking; destructive commands still ask the user."
+            }
+        };
         system.push_str(&format!(
             "\n\n# Sandbox\nYou are working in `{}`, a private copy of the user's project `{}`. \
              Make every change inside the sandbox copy and never touch the original folder. \
-             File edits in the sandbox are allowed without asking; commands still ask the user. \
+             {} \
              When the plan is done, the user reviews your changes file by file and applies \
              the ones they want. Some ignored folders (node_modules, target, build output) \
              were not copied, so install or build first if a command needs them.",
             dir.display(),
-            real_workspace.display()
+            real_workspace.display(),
+            perm_note
         ));
     } else if can_ask && let Some(dir) = cwd_opt {
         system.push_str("\n\n");

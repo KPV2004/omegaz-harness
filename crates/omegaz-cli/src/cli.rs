@@ -85,7 +85,8 @@ pub enum Commands {
         #[arg(short = 't', long = "tag")]
         tags: Vec<String>,
     },
-    /// สร้าง/อัปเดตดัชนี SQLite FTS5 RAG จาก knowledge_dir ของ profile ปัจจุบัน
+    /// Sync the profile's knowledge: refresh index.md, (re)index changed files, drop
+    /// deleted ones, and embed with Ollama when it is running (keyword-only otherwise)
     RagIndex,
     /// ค้นหาความรู้จากดัชนี SQLite FTS5 RAG ของ profile ปัจจุบัน
     RagSearch {

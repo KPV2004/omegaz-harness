@@ -1,3 +1,4 @@
+import { confirmDialog } from "./ConfirmDialog";
 import {
   lazy,
   Suspense,
@@ -817,9 +818,12 @@ export function CoworkView({
     if (
       activeTask.sandbox &&
       pendingChanges > 0 &&
-      !window.confirm(
-        `${pendingChanges} ${pendingChanges === 1 ? "change hasn't" : "changes haven't"} been applied. Finish anyway and discard ${pendingChanges === 1 ? "it" : "them"}?`
-      )
+      !(await confirmDialog({
+        title: `${pendingChanges} ${pendingChanges === 1 ? "change hasn't" : "changes haven't"} been applied`,
+        message: `Finish anyway and discard ${pendingChanges === 1 ? "it" : "them"}? The sandbox copy is deleted.`,
+        confirmLabel: "Finish and discard",
+        danger: true,
+      }))
     ) {
       return;
     }
@@ -1233,13 +1237,16 @@ export function CoworkView({
                               }`}
                               disabled={needsSandbox}
                               title={needsSandbox ? "Full needs the sandbox copy" : undefined}
-                              onClick={() => {
+                              onClick={async () => {
                                 if (
                                   opt.id === "full" &&
                                   permissionDraft !== "full" &&
-                                  !window.confirm(
-                                    "Full permissions: the agent edits files and runs commands in the sandbox without asking. Commands still run with your user's rights; risky ones (sudo, git push, paths outside the sandbox, chained commands) keep asking. Continue?"
-                                  )
+                                  !(await confirmDialog({
+                                    title: "Give this task full permissions?",
+                                    message:
+                                      "The agent edits files and runs commands in the sandbox without asking. Commands still run with your user's rights; risky ones (sudo, git push, paths outside the sandbox, chained commands) keep asking.",
+                                    confirmLabel: "Use Full",
+                                  }))
                                 ) {
                                   return;
                                 }

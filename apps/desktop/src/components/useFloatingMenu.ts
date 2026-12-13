@@ -78,6 +78,7 @@ export function useFloatingMenu(options: FloatingMenuOptions) {
   useEffect(() => {
     if (!open) return;
     const handlePointerDown = (e: MouseEvent) => {
+      if (document.querySelector(".confirm-backdrop")) return;
       const target = e.target as Node;
       if (containerRef.current?.contains(target) || menuRef.current?.contains(target)) {
         return;
@@ -86,6 +87,7 @@ export function useFloatingMenu(options: FloatingMenuOptions) {
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      if (document.querySelector(".confirm-backdrop")) return;
       e.stopPropagation();
       setOpen(false);
       triggerRef.current?.focus();

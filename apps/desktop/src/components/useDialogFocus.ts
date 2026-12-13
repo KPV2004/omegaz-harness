@@ -12,7 +12,10 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>, active: boole
   useEffect(() => {
     if (!active) return;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    ref.current?.focus({ preventScroll: true });
+    // an autoFocus field inside the dialog keeps its focus
+    if (!ref.current?.contains(document.activeElement)) {
+      ref.current?.focus({ preventScroll: true });
+    }
     return () => {
       if (opener?.isConnected) opener.focus({ preventScroll: true });
     };

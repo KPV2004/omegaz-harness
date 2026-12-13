@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { confirmDialog } from "./ConfirmDialog";
 import {
   coworkAcceptFile,
   coworkChanges,
@@ -157,7 +158,13 @@ export function CoworkChanges({
   };
 
   const rejectAll = async () => {
-    if (!window.confirm(`Discard all ${files?.length ?? 0} changes? This can't be undone.`)) return;
+    const ok = await confirmDialog({
+      title: `Discard all ${files?.length ?? 0} changes?`,
+      message: "The sandbox copy goes back to how it was. This can't be undone.",
+      confirmLabel: "Discard all",
+      danger: true,
+    });
+    if (!ok) return;
     for (const path of discardTimers.current.keys()) clearDiscard(path);
     setBulk(true);
     for (const f of files ?? []) {
@@ -369,14 +376,15 @@ export function CoworkChanges({
                       type="button"
                       className="btn"
                       disabled={busy}
-                      onClick={() => {
-                        if (
-                          window.confirm(
-                            `Replace your current ${f.path} with the sandbox version? Your edits to it will be lost.`
-                          )
-                        ) {
-                          void accept(f.path, true);
-                        }
+                      onClick={async () => {
+                        const ok = await confirmDialog({
+                          title: `Replace ${f.path} in your project?`,
+                          message:
+                            "Your project's version is replaced with the sandbox version. Your edits to it will be lost.",
+                          confirmLabel: "Overwrite",
+                          danger: true,
+                        });
+                        if (ok) void accept(f.path, true);
                       }}
                     >
                       Overwrite with sandbox version
