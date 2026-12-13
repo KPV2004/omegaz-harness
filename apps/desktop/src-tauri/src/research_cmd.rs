@@ -182,9 +182,17 @@ pub fn save_research_to_knowledge(
     let home = home()?;
     let cfg = load_config_or_default(&home)?;
     let (_, profile_cfg) = resolve_profile_from_config(&cfg, &profile)?;
-    let dir = home.join(&profile_cfg.knowledge_dir).join("research");
-    save_note(&dir, &report, &utc_date_from_unix_secs(now_unix_secs()))
-        .map(|p| p.display().to_string())
+    let root = home.join(&profile_cfg.knowledge_dir);
+    let saved = save_note(
+        &root.join("research"),
+        &report,
+        &utc_date_from_unix_secs(now_unix_secs()),
+    )?;
+    // keep the knowledge index listing the new report
+    if let Err(e) = omegaz_core::rag::wiki_index::refresh_index(&root) {
+        tracing::warn!("updating the knowledge index failed: {e:#}");
+    }
+    Ok(saved.display().to_string())
 }
 
 fn save_note(dir: &Path, report: &ResearchReport, date: &str) -> Result<PathBuf, String> {

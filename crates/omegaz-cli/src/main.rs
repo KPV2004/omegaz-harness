@@ -334,15 +334,36 @@ async fn main() -> Result<()> {
 
             let knowledge_dir = home.join(&profile.knowledge_dir);
             let rag_db_path = home.join("profiles").join(active_name).join("rag.db");
+            std::fs::create_dir_all(&knowledge_dir)?;
+            // same sync as the desktop app: index.md, keyword index and embeddings
+            if omegaz_core::rag::wiki_index::refresh_index(&knowledge_dir)? {
+                println!("{} Updated index.md", "✓".green().bold());
+            }
+            let ollama_host = cfg.providers.get("ollama").and_then(|s| s.base_url.clone());
+            let model = omegaz_core::rag::default_embed_model();
             let mut store = KnowledgeStore::open(&rag_db_path)?;
-            let indexed = store.index_directory(&knowledge_dir)?;
+            let report = store
+                .sync_directory(&knowledge_dir, ollama_host.as_deref(), &model)
+                .await?;
             println!(
-                "{} Indexed {} document(s) from {} into {}",
+                "{} {} document(s) in {}: {} indexed, {} unchanged, {} removed",
                 "✓".green().bold(),
-                indexed,
+                report.total,
                 knowledge_dir.display(),
-                rag_db_path.display()
+                report.indexed,
+                report.unchanged,
+                report.removed
             );
+            match &report.embed_error {
+                None => println!(
+                    "{} Semantic search: {}/{} document(s) embedded with {model} ({} chunk(s) this run)",
+                    "✓".green().bold(),
+                    report.embedded_total,
+                    report.total,
+                    report.chunks
+                ),
+                Some(e) => println!("{} Keyword search only: {e}", "!".yellow().bold()),
+            }
         }
         Some(Commands::RagSearch { query, limit }) => {
             let cfg = config::load_config(&home)?;

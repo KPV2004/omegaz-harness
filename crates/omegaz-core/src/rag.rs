@@ -16,6 +16,7 @@ const RRF_DEFAULT_K: f64 = 60.0;
 mod chunk;
 pub mod frontmatter;
 mod sync;
+pub mod wiki_index;
 pub use chunk::chunk_text;
 pub use frontmatter::{DocFrontmatter, extract_wikilinks, parse_frontmatter, render_frontmatter};
 pub use sync::{DocStatus, EmbeddingHealth, SyncReport, embedding_health, read_document};
