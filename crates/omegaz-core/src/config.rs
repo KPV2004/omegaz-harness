@@ -102,6 +102,17 @@ impl UiSettings {
     }
 }
 
+/// `[research]`: web search for research. The key itself stays in an environment variable.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ResearchSettings {
+    /// "tavily" | "brave" | "exa" | "none"; unset = the first provider whose key is set
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_provider: Option<String>,
+    /// env var holding the key, when not the provider's default (TAVILY_API_KEY…)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key_env: Option<String>,
+}
+
 /// โครงสร้างหลักของไฟล์ ~/.omegaz/config.toml
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
@@ -113,6 +124,8 @@ pub struct Config {
     pub providers: BTreeMap<String, ProviderSettings>,
     #[serde(default)]
     pub ui: UiSettings,
+    #[serde(default)]
+    pub research: ResearchSettings,
 }
 
 impl Config {
@@ -162,6 +175,7 @@ impl Config {
             profiles,
             providers: BTreeMap::new(),
             ui: UiSettings::default(),
+            research: ResearchSettings::default(),
         }
     }
 

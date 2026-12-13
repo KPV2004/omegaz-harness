@@ -1,3 +1,9 @@
+//! Research sources: local files, PDFs and web pages split into numbered citation chunks,
+//! web search discovery (`search`), and clean page extraction (`extract`).
+
+pub mod extract;
+pub mod search;
+
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -243,8 +249,62 @@ pub async fn fetch_url_chunks(url: &str, max_chars: usize) -> Result<Vec<Citatio
         .await
         .with_context(|| format!("Failed to read response body from URL: {trimmed}"))?;
 
-    let plain_text = strip_html_tags(&body);
-    Ok(chunk_plain_text(trimmed, &plain_text, max_chars))
+    let markdown = page_markdown(&body);
+    Ok(chunk_markdown(trimmed, &markdown, max_chars))
+}
+
+/// A fetched page as Markdown: its title as a heading, then the main content with
+/// navigation, footers, sidebars and scripts removed (see [`extract`]).
+pub fn page_markdown(html: &str) -> String {
+    let body = extract::html_to_markdown(html);
+    match extract::extract_title(html) {
+        Some(title) if !body.starts_with("# ") => format!("# {title}\n\n{body}"),
+        _ => body,
+    }
+}
+
+/// Splits Markdown into chunks of about `max_chars` along paragraph and line boundaries
+/// (a single over-long line is split by words), located as "chunk 1", "chunk 2"…
+pub fn chunk_markdown(source: &str, markdown: &str, max_chars: usize) -> Vec<CitationChunk> {
+    let limit = max_chars.max(1);
+    let mut parts: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let flush = |current: &mut String, parts: &mut Vec<String>| {
+        let t = current.trim();
+        if !t.is_empty() {
+            parts.push(t.to_string());
+        }
+        current.clear();
+    };
+    for line in markdown.lines() {
+        let line_len = line.chars().count();
+        if line_len > limit {
+            flush(&mut current, &mut parts);
+            parts.extend(split_words_into_parts(line, limit));
+            continue;
+        }
+        let cur_len = current.chars().count();
+        // prefer to break at a blank line once the chunk is reasonably full
+        let at_paragraph_break = line.trim().is_empty() && cur_len > limit / 2;
+        if cur_len + line_len + 1 > limit || at_paragraph_break {
+            flush(&mut current, &mut parts);
+        }
+        if !current.is_empty() {
+            current.push('\n');
+        }
+        current.push_str(line);
+    }
+    flush(&mut current, &mut parts);
+    parts
+        .into_iter()
+        .enumerate()
+        .map(|(idx, excerpt)| CitationChunk {
+            id: idx + 1,
+            source: source.to_string(),
+            location: format!("chunk {}", idx + 1),
+            excerpt,
+        })
+        .collect()
 }
 
 /// Build a prompt instructing the LLM to answer using ONLY the numbered sources
@@ -316,22 +376,6 @@ fn split_words_into_parts(text: &str, max_chars: usize) -> Vec<String> {
     parts
 }
 
-fn chunk_plain_text(source: &str, text: &str, max_chars: usize) -> Vec<CitationChunk> {
-    split_words_into_parts(text, max_chars)
-        .into_iter()
-        .enumerate()
-        .map(|(idx, excerpt)| {
-            let id = idx + 1;
-            CitationChunk {
-                id,
-                source: source.to_string(),
-                location: format!("chunk {id}"),
-                excerpt,
-            }
-        })
-        .collect()
-}
-
 fn starts_with_tag(slice: &[u8], tag: &[u8]) -> bool {
     if !slice.starts_with(tag) {
         return false;
@@ -401,6 +445,28 @@ mod tests {
         ));
         fs::write(&path, contents).unwrap();
         path
+    }
+
+    #[test]
+    fn page_markdown_and_chunks_keep_structure() {
+        let html = "<html><head><title>Guide</title></head><body><nav>menu</nav><main><p>First paragraph here.</p><p>Second paragraph, a little longer than the first.</p><ul><li>one</li><li>two</li></ul></main></body></html>";
+        let md = page_markdown(html);
+        assert!(md.starts_with("# Guide\n\nFirst paragraph here."), "{md}");
+        assert!(!md.contains("menu"));
+
+        let chunks = chunk_markdown("https://x.example", &md, 60);
+        assert!(chunks.len() >= 2);
+        assert_eq!(chunks[0].location, "chunk 1");
+        assert!(chunks.iter().all(|c| c.excerpt.chars().count() <= 60));
+        let joined: Vec<&str> = chunks.iter().map(|c| c.excerpt.as_str()).collect();
+        assert!(
+            joined.join("\n").contains("- one\n- two"),
+            "lists stay intact"
+        );
+
+        let long = "word ".repeat(100);
+        let split = chunk_markdown("s", &long, 50);
+        assert!(split.len() > 5 && split.iter().all(|c| c.excerpt.chars().count() <= 50));
     }
 
     #[test]
