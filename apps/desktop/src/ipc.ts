@@ -1,5 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
+  DiffHunk,
+  DirEntry,
   FileContent,
   FileVersions,
   FolderListing,
@@ -201,6 +203,25 @@ export async function coworkAcceptFile(
   overwrite = false
 ): Promise<{ outcome: SandboxAcceptOutcome; changeset: CoworkChangeset }> {
   return invoke("cowork_accept_file", { taskId, path, overwrite });
+}
+
+/** The hunks of one changed file, to apply part of it. */
+export async function coworkFileHunks(taskId: string, path: string): Promise<DiffHunk[]> {
+  return invoke<DiffHunk[]>("cowork_file_hunks", { taskId, path });
+}
+
+/** Apply only some hunks of a file; the rest stays in review. */
+export async function coworkAcceptHunks(
+  taskId: string,
+  path: string,
+  hunks: number[]
+): Promise<{ outcome: SandboxAcceptOutcome; changeset: CoworkChangeset }> {
+  return invoke("cowork_accept_hunks", { taskId, path, hunks });
+}
+
+/** Files of a task whose path contains every word of `query`. */
+export async function coworkFindFiles(taskId: string, query: string): Promise<DirEntry[]> {
+  return invoke<DirEntry[]>("cowork_find_files", { taskId, query });
 }
 
 export async function coworkRejectFile(taskId: string, path: string): Promise<CoworkChangeset> {

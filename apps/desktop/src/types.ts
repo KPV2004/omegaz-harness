@@ -820,7 +820,7 @@ export interface SandboxInfo {
 
 export interface ReviewEntry {
   path: string;
-  action: "accepted" | "overwritten" | "rejected";
+  action: "accepted" | "overwritten" | "rejected" | "partially_accepted";
   at: number;
 }
 
@@ -1000,4 +1000,14 @@ export interface FileVersions {
 export interface SavedFile {
   version: string;
   task: CoworkTask;
+}
+
+/** One @@ hunk of a sandbox file's diff (apply part of a file) */
+export interface DiffHunk {
+  index: number;
+  header: string;
+  /** the hunk with its header, as a patch */
+  text: string;
+  added: number;
+  removed: number;
 }

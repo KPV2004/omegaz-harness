@@ -86,6 +86,13 @@ pub fn cowork_list_dir(task_id: String, path: String) -> Result<FolderListing, S
     })
 }
 
+/// Files whose path contains every word of `query`, for the tree's search box.
+#[tauri::command]
+pub fn cowork_find_files(task_id: String, query: String) -> Result<Vec<DirEntry>, String> {
+    let root = task_root(&task_id)?;
+    files::find_files(&root.dir, &query, 100).map_err(err)
+}
+
 #[tauri::command]
 pub fn cowork_read_file(task_id: String, path: String) -> Result<FileContent, String> {
     let root = task_root(&task_id)?;

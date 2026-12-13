@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   coworkChanges,
   coworkFileVersions,
+  coworkFindFiles,
   coworkListDir,
   coworkReadFile,
   coworkWriteFile,
@@ -61,6 +62,9 @@ export function useCoworkFiles({ task, isTauri, agentRunning, refreshKey, onTask
   const [versions, setVersions] = useState<FileVersions | null>(null);
   const [diffError, setDiffError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // the tree's search box: matches across the whole folder, not only loaded levels
+  const [query, setQuery] = useState("");
+  const [found, setFound] = useState<DirEntry[] | null>(null);
 
   // another task: start fresh
   useEffect(() => {
@@ -74,7 +78,27 @@ export function useCoworkFiles({ task, isTauri, agentRunning, refreshKey, onTask
     setShowingFile(false);
     setOpen({});
     setVersions(null);
+    setQuery("");
+    setFound(null);
   }, [taskId]);
+
+  useEffect(() => {
+    const q = query.trim();
+    if (!q || !taskId || !isTauri) {
+      setFound(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      coworkFindFiles(taskId, q)
+        .then((hits) => !cancelled && setFound(hits))
+        .catch(() => !cancelled && setFound([]));
+    }, 150);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [query, taskId, isTauri, refreshKey]);
 
   const loadDir = useCallback(
     async (path: string) => {
@@ -239,6 +263,9 @@ export function useCoworkFiles({ task, isTauri, agentRunning, refreshKey, onTask
     changedPaths,
     changedOnly,
     setChangedOnly,
+    query,
+    setQuery,
+    found,
     userEdited,
     tabs,
     active,

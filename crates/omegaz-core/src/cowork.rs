@@ -139,6 +139,8 @@ pub enum ReviewAction {
     /// accepted by replacing a real file that had changed meanwhile
     Overwritten,
     Rejected,
+    /// some hunks of the file applied; the rest stays in review
+    PartiallyAccepted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

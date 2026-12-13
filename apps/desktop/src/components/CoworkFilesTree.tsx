@@ -94,6 +94,23 @@ export function CoworkFilesTree({ files, onClose }: { files: CoworkFilesState; o
           <Icon name="x" size={12} />
         </button>
       </div>
+      <div className="cf-search">
+        <Icon name="search" size={12} />
+        <input
+          type="search"
+          value={files.query}
+          onChange={(e) => files.setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && files.query) {
+              e.preventDefault();
+              files.setQuery("");
+            }
+          }}
+          placeholder="Find a file"
+          aria-label="Find a file"
+          spellCheck={false}
+        />
+      </div>
       <label className="cf-check">
         <input
           type="checkbox"
@@ -107,7 +124,20 @@ export function CoworkFilesTree({ files, onClose }: { files: CoworkFilesState; o
       )}
       {files.treeError && <div className="cf-tree-note is-error">{files.treeError}</div>}
       <div className="cf-tree-body">
-        {files.changedOnly
+        {files.query.trim()
+          ? files.found === null
+            ? <div className="cf-tree-note">Searching…</div>
+            : files.found.length === 0
+              ? <div className="cf-tree-note">No files match “{files.query.trim()}”.</div>
+              : files.found.map((e) => {
+                  const cut = e.path.lastIndexOf("/");
+                  return (
+                    <div key={e.path}>
+                      {row(e.path, e.name, 0, false, cut > 0 ? e.path.slice(0, cut) : undefined)}
+                    </div>
+                  );
+                })
+          : files.changedOnly
           ? changedPaths.length === 0
             ? <div className="cf-tree-note">No changes yet.</div>
             : changedPaths.map((p) => {

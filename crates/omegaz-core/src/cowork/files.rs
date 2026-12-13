@@ -107,6 +107,64 @@ pub fn list_dir(root: &Path, rel: &str) -> Result<Vec<DirEntry>> {
     Ok(entries)
 }
 
+/// Files whose path contains every word of `query` (case-insensitive), for the tree's
+/// search box. Matches in the file name rank first, then shorter paths. Skips the same
+/// ignored and heavy folders as [`list_dir`]; stops after scanning a bounded number of
+/// files.
+pub fn find_files(root: &Path, query: &str, limit: usize) -> Result<Vec<DirEntry>> {
+    const MAX_SCANNED: usize = 50_000;
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    if words.is_empty() || limit == 0 {
+        return Ok(Vec::new());
+    }
+    let walker = ignore::WalkBuilder::new(root)
+        .hidden(false)
+        .git_ignore(true)
+        .git_exclude(true)
+        .git_global(false)
+        .require_git(false)
+        .parents(true)
+        .filter_entry(|e| e.file_name().to_str().is_none_or(|n| !HIDDEN.contains(&n)))
+        .build();
+    let mut hits: Vec<(u8, usize, DirEntry)> = Vec::new();
+    for (scanned, item) in walker.flatten().enumerate() {
+        if scanned >= MAX_SCANNED {
+            break;
+        }
+        if !item.file_type().is_some_and(|t| t.is_file()) {
+            continue;
+        }
+        let Ok(rel) = item.path().strip_prefix(root) else {
+            continue;
+        };
+        let path = display_rel(rel);
+        let lower = path.to_lowercase();
+        if !words.iter().all(|w| lower.contains(w.as_str())) {
+            continue;
+        }
+        let name = item.file_name().to_string_lossy().into_owned();
+        let name_lower = name.to_lowercase();
+        // 0 = the name has every word, 1 = some words only in the folders
+        let rank = u8::from(!words.iter().all(|w| name_lower.contains(w.as_str())));
+        hits.push((
+            rank,
+            path.len(),
+            DirEntry {
+                size: item.metadata().map(|m| m.len()).unwrap_or(0),
+                name,
+                path,
+                is_dir: false,
+            },
+        ));
+    }
+    hits.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then(a.1.cmp(&b.1))
+            .then(a.2.path.cmp(&b.2.path))
+    });
+    Ok(hits.into_iter().take(limit).map(|(_, _, e)| e).collect())
+}
+
 /// A file for the viewer / editor. Missing files are an error.
 pub fn read_file(root: &Path, rel: &str) -> Result<FileContent> {
     let rel_path = safe_relative(root, rel)?;
@@ -239,6 +297,29 @@ mod tests {
         assert_eq!(src[0].path, "src/deep");
         assert_eq!(src[1].path, "src/main.rs");
         assert!(list_dir(&r, "../").is_err());
+        let _ = fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn finds_files_by_words_name_matches_first() {
+        let r = root("find");
+        fs::create_dir_all(r.join("main/other")).unwrap();
+        fs::write(r.join("main/other/notes.txt"), "x").unwrap();
+        let hits = find_files(&r, "MAIN", 10).unwrap();
+        let paths: Vec<&str> = hits.iter().map(|h| h.path.as_str()).collect();
+        // src/main.rs has "main" in its name; main/other/notes.txt only in a folder
+        assert_eq!(paths[0], "src/main.rs");
+        assert!(paths.contains(&"main/other/notes.txt"));
+        assert!(!paths.iter().any(|p| p.contains("node_modules")));
+        assert_eq!(
+            find_files(&r, "src deep", 10).unwrap()[0].path,
+            "src/deep/a.txt"
+        );
+        assert!(find_files(&r, "  ", 10).unwrap().is_empty());
+        assert!(
+            find_files(&r, "build.log", 10).unwrap().is_empty(),
+            "ignored files stay hidden"
+        );
         let _ = fs::remove_dir_all(&r);
     }
 
