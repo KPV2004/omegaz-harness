@@ -7,6 +7,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub mod files;
 pub mod sandbox;
 pub mod verify;
 
@@ -121,6 +122,9 @@ pub struct CoworkTask {
     /// What the user did with each sandbox change, newest last.
     #[serde(default)]
     pub review_log: Vec<ReviewEntry>,
+    /// Sandbox files the user changed in the Files tab (Review labels them "edited by you").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub user_edited: Vec<String>,
     /// The verification gate's latest result (checks run after the last step).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verification: Option<verify::VerificationState>,
@@ -617,6 +621,7 @@ mod tests {
             sandbox: None,
             review_log: Vec::new(),
             verification: None,
+            user_edited: Vec::new(),
             created_at: 100,
             updated_at,
         }

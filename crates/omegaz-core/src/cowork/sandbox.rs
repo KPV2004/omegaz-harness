@@ -354,6 +354,21 @@ impl Sandbox {
         Ok(())
     }
 
+    /// A file as it was when the sandbox was created (the baseline commit), or `None`
+    /// when it didn't exist then. For the Files tab's diff view.
+    pub fn baseline_file(&self, rel: &str) -> Result<Option<Vec<u8>>> {
+        let rel = crate::dev_tools::safe_relative(&self.work_dir(), rel)?;
+        let spec = format!(
+            "HEAD:{}",
+            rel.components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/")
+        );
+        // `git show` fails for a path the baseline doesn't have: a file added since
+        Ok(self.git(&["show", &spec]).ok().map(|out| out.stdout))
+    }
+
     pub fn remove(&self) -> Result<()> {
         if self.root.exists() {
             fs::remove_dir_all(&self.root)
@@ -544,6 +559,22 @@ mod tests {
         fs::write(ws.join("node_modules/x/index.js"), "junk").unwrap();
         let sb = Sandbox::at(temp(&format!("{tag}-sb")));
         (ws, sb)
+    }
+
+    #[test]
+    fn baseline_file_returns_the_original_or_none_for_new_files() {
+        let ws = temp("baseline-ws");
+        fs::write(ws.join("a.txt"), "original").unwrap();
+        let sbx = Sandbox::at(temp("baseline-sbx"));
+        sbx.create(&ws).unwrap();
+        fs::write(sbx.work_dir().join("a.txt"), "changed").unwrap();
+        fs::write(sbx.work_dir().join("new.txt"), "fresh").unwrap();
+        assert_eq!(
+            sbx.baseline_file("a.txt").unwrap().as_deref(),
+            Some(&b"original"[..])
+        );
+        assert_eq!(sbx.baseline_file("new.txt").unwrap(), None);
+        assert!(sbx.baseline_file("../escape").is_err());
     }
 
     #[test]

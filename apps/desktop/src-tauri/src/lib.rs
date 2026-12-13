@@ -1,4 +1,5 @@
 mod commands;
+mod cowork_files;
 mod cowork_review;
 mod cowork_runner;
 mod knowledge;
@@ -124,6 +125,10 @@ pub fn run() {
             commands::set_ui_settings,
             commands::builtin_theme_ids,
             commands::reset_theme,
+            cowork_files::cowork_list_dir,
+            cowork_files::cowork_read_file,
+            cowork_files::cowork_file_versions,
+            cowork_files::cowork_write_file,
             research_cmd::research_status,
             research_cmd::deep_research,
             research_cmd::save_research_to_knowledge,

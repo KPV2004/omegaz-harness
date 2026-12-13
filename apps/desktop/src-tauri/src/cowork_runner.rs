@@ -33,6 +33,16 @@ pub struct CoworkRunner {
     runs: Arc<Mutex<HashMap<String, RunHandle>>>,
 }
 
+impl CoworkRunner {
+    /// A background run is working on this task right now.
+    pub fn is_running(&self, task_id: &str) -> bool {
+        self.runs
+            .lock()
+            .map(|runs| runs.contains_key(task_id))
+            .unwrap_or(false)
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum RunEvent {

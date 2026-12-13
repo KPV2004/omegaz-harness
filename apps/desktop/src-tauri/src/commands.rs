@@ -2667,6 +2667,7 @@ pub async fn create_cowork_task(req: CreateCoworkTaskDto) -> Result<CoworkTask, 
         sandbox: None,
         review_log: Vec::new(),
         verification: None,
+        user_edited: Vec::new(),
         created_at: now,
         updated_at: now,
     };
@@ -4100,6 +4101,7 @@ require_approval = true
             sandbox: None,
             review_log: Vec::new(),
             verification: None,
+            user_edited: Vec::new(),
             created_at: now,
             updated_at: now,
         };

@@ -155,7 +155,7 @@ fn opt_u64(args: &Value, key: &str) -> Option<u64> {
 
 /// `path` relative to `root`, refusing absolute paths outside it, `..` escapes and
 /// symlinks that lead out of the root.
-fn safe_relative(root: &Path, path: &str) -> Result<PathBuf> {
+pub(crate) fn safe_relative(root: &Path, path: &str) -> Result<PathBuf> {
     let candidate = Path::new(path);
     let rel = if candidate.is_absolute() {
         candidate
