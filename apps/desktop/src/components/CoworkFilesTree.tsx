@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { fileVisual, folderVisual } from "./fileIcons";
 import { Icon } from "./Icon";
 import type { ChangeKind, CoworkFilesState } from "./useCoworkFiles";
 
@@ -12,7 +13,14 @@ const CHANGE_WORD: Record<ChangeKind, string> = { added: "new", modified: "chang
 export function CoworkFilesTree({ files, onClose }: { files: CoworkFilesState; onClose: () => void }) {
   const { dirs, expanded, changes, changedPaths, userEdited, active, showingFile } = files;
 
-  const row = (path: string, name: string, depth: number, isDir: boolean): ReactNode => {
+  /** `dirHint`: the parent folder, shown dimmed (flat "Changed only" list) */
+  const row = (
+    path: string,
+    name: string,
+    depth: number,
+    isDir: boolean,
+    dirHint?: string
+  ): ReactNode => {
     const change = changes[path];
     const isOpenDir = expanded.has(path);
     const hasChangesInside = isDir && changedPaths.some((p) => p.startsWith(`${path}/`));
@@ -24,23 +32,30 @@ export function CoworkFilesTree({ files, onClose }: { files: CoworkFilesState; o
     ]
       .filter(Boolean)
       .join(", ");
+    const visual = isDir ? folderVisual(isOpenDir) : fileVisual(name);
     return (
       <button
         type="button"
         className={`cf-tree-row ${showingFile && active === path ? "is-active" : ""} ${change ? `is-${change}` : ""}`}
-        style={{ paddingLeft: 8 + depth * 14 }}
         onClick={() => (isDir ? files.toggleDir(path) : files.openFile(path))}
         aria-expanded={isDir ? isOpenDir : undefined}
         aria-label={label}
         title={path}
         disabled={change === "deleted"}
       >
-        {isDir ? (
-          <Icon name={isOpenDir ? "chevron-down" : "chevron-right"} size={11} />
-        ) : (
-          <span className="cf-tree-spacer" />
-        )}
-        <span className="cf-tree-name">{name}</span>
+        {Array.from({ length: depth }, (_, i) => (
+          <span key={i} className="cf-guide" aria-hidden="true" />
+        ))}
+        <span className="cf-chevron" aria-hidden="true">
+          {isDir && <Icon name={isOpenDir ? "chevron-down" : "chevron-right"} size={11} />}
+        </span>
+        <span className={`cf-icon cf-tone-${visual.tone}`} aria-hidden="true">
+          <Icon name={visual.icon} size={14} />
+        </span>
+        <span className="cf-tree-name">
+          {name}
+          {dirHint && <span className="cf-tree-dir">{dirHint}</span>}
+        </span>
         {hasChangesInside && <span className="cf-dot" aria-hidden="true" />}
         {userEdited.has(path) && <span className="cf-you" aria-hidden="true">you</span>}
         {change && (
@@ -54,7 +69,7 @@ export function CoworkFilesTree({ files, onClose }: { files: CoworkFilesState; o
 
   const renderDir = (path: string, depth: number): ReactNode => {
     const entries = dirs[path];
-    const pad = { paddingLeft: 12 + depth * 14 };
+    const pad = { paddingLeft: 30 + depth * 16 };
     if (!entries) return <div className="cf-tree-note" style={pad}>Loading…</div>;
     if (entries.length === 0) return <div className="cf-tree-note" style={pad}>Empty</div>;
     return entries.map((e) => (
@@ -95,7 +110,14 @@ export function CoworkFilesTree({ files, onClose }: { files: CoworkFilesState; o
         {files.changedOnly
           ? changedPaths.length === 0
             ? <div className="cf-tree-note">No changes yet.</div>
-            : changedPaths.map((p) => <div key={p}>{row(p, p, 0, false)}</div>)
+            : changedPaths.map((p) => {
+                const cut = p.lastIndexOf("/");
+                return (
+                  <div key={p}>
+                    {row(p, p.slice(cut + 1), 0, false, cut > 0 ? p.slice(0, cut) : undefined)}
+                  </div>
+                );
+              })
           : renderDir("", 0)}
       </div>
     </aside>
