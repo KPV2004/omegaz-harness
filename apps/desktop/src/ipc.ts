@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
+  UiSettings,
   ApiProviderStatusDto,
   AppInfoDto,
   AskRequestDto,
@@ -268,6 +269,19 @@ export async function setActiveTheme(id: string): Promise<ConfigDto> {
   return invoke<ConfigDto>("set_active_theme", { id });
 }
 
+export async function setUiSettings(ui: UiSettings): Promise<ConfigDto> {
+  return invoke<ConfigDto>("set_ui_settings", { ui });
+}
+
+export async function listBuiltinThemeIds(): Promise<string[]> {
+  return invoke<string[]>("builtin_theme_ids");
+}
+
+/** Deletes a built-in theme's file so the shipped version comes back. */
+export async function resetTheme(id: string): Promise<ThemeDefinition[]> {
+  return invoke<ThemeDefinition[]>("reset_theme", { id });
+}
+
 export async function openLocalFile(path: string): Promise<void> {
   return invoke<void>("open_local_file", { path });
 }
@@ -426,6 +440,16 @@ export async function openExternalUrl(url: string): Promise<void> {
 
 export async function modUnlink(id: string): Promise<string> {
   return invoke<string>("mod_unlink", { id });
+}
+
+/** Local / linked mods: make a tool ask first even if its manifest auto-approves it. */
+export async function modSetToolAsk(id: string, tool: string, ask: boolean): Promise<void> {
+  return invoke<void>("mod_set_tool_ask", { id, tool, ask });
+}
+
+/** Link a mod folder on this computer; returns the mod id. */
+export async function modLink(path: string): Promise<string> {
+  return invoke<string>("mod_link", { path });
 }
 
 // ---------- Workspace & diff apply ----------

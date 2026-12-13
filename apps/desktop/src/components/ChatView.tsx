@@ -186,6 +186,17 @@ function suggestLearningTitle(content: string): string {
   return firstLine.length > 64 ? `${firstLine.slice(0, 61)}…` : firstLine;
 }
 
+/** "840ms", "3.2s", "2m 05s": a step that ran for minutes should not read as 125000ms. */
+function formatStepDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  const totalSeconds = Math.round(ms / 1000);
+  const m = Math.floor(totalSeconds / 60);
+  const s = totalSeconds % 60;
+  return `${m}m ${s.toString().padStart(2, "0")}s`;
+}
+
 function getTimelineStatusClass(step: AgentStep): string {
   const status = step.status.toLowerCase();
   if (status === "ok" || (status === "" && step.success)) return "is-ok";
@@ -733,6 +744,14 @@ export function ChatView({
       }
     }
 
+    // Esc interrupts a running turn, like the Stop button. An open suggestion popover
+    // takes Esc first (above), so one press never both closes the popover and stops.
+    if (e.key === "Escape" && isSending && isTauri) {
+      e.preventDefault();
+      onStop();
+      return;
+    }
+
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       handleSubmit();
@@ -1225,7 +1244,7 @@ export function ChatView({
                                 {step.status}
                               </span>
                               <span className="timeline-step-duration">
-                                {step.duration_ms}ms
+                                {formatStepDuration(step.duration_ms)}
                               </span>
                             </summary>
 
@@ -2077,7 +2096,8 @@ export function ChatView({
                 onClick={onStop}
                 disabled={!isTauri}
                 aria-label="Stop generating"
-                title="Stop generating"
+                aria-keyshortcuts="Escape"
+                title="Stop generating (Esc)"
               >
                 <svg
                   width="14"

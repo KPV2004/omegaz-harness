@@ -27,6 +27,8 @@ pub enum PermissionEvent {
         description: Option<String>,
         input: Value,
         always_label: Option<String>,
+        /// what "Always allow" would remember, in words, e.g. `"npm test" with any arguments …`
+        always_scope: Option<String>,
     },
     /// allowed by a saved "always allow" rule
     Auto {
@@ -170,12 +172,23 @@ pub fn rule_matches(rule: &PermissionRule, tool: &str, input: &Value) -> bool {
     }
 }
 
-/// Human label for the "Always allow" button, e.g. `Always allow "cargo test …"`.
+/// Human label for the "Always allow" button, e.g. `Always allow "cargo test"`.
+/// No trailing "…": it read as truncated text, not as "any arguments" (the scope line says that).
 fn always_label(rule: &PermissionRule) -> String {
     match &rule.command_prefix {
-        Some(prefix) => format!("Always allow \"{prefix} …\""),
+        Some(prefix) => format!("Always allow \"{prefix}\""),
         None => format!("Always allow {}", rule.tool),
     }
+}
+
+/// The sentence under the buttons that says exactly what "Always allow" would remember,
+/// so the scope is visible without hovering.
+fn always_scope(rule: &PermissionRule, profile: &str) -> String {
+    let what = match &rule.command_prefix {
+        Some(prefix) => format!("\"{prefix}\" with any arguments"),
+        None => format!("every {} request", rule.tool),
+    };
+    format!("Always allow: {what}, in profile \"{profile}\", without asking again.")
 }
 
 /// Tools that only write files (no command execution).
@@ -262,6 +275,7 @@ pub fn permission_handler(
                 id: id.clone(),
             };
             let rule = rule_for(&req.tool, &req.input);
+            let profile_name = resolve_profile(&home, &profile);
             emit(PermissionEvent::Request {
                 id: id.clone(),
                 provider,
@@ -270,6 +284,7 @@ pub fn permission_handler(
                 description: req.description.clone(),
                 input: req.input.clone(),
                 always_label: rule.as_ref().map(always_label),
+                always_scope: rule.as_ref().map(|r| always_scope(r, &profile_name)),
             });
 
             match rx.await {
@@ -401,6 +416,20 @@ mod tests {
         assert_eq!(rule.command_prefix, None);
         assert!(rule_matches(&rule, "Write", &json!({"file_path": "/b"})));
         assert!(!rule_matches(&rule, "Edit", &json!({})));
+    }
+
+    #[test]
+    fn always_allow_label_and_scope_say_what_is_remembered() {
+        let shell = rule_for("Bash", &json!({"command": "npm test -- csv"})).unwrap();
+        assert_eq!(always_label(&shell), "Always allow \"npm test\"");
+        assert_eq!(
+            always_scope(&shell, "company"),
+            "Always allow: \"npm test\" with any arguments, in profile \"company\", without asking again."
+        );
+
+        let write = rule_for("Write", &json!({"file_path": "/a"})).unwrap();
+        assert_eq!(always_label(&write), "Always allow Write");
+        assert!(always_scope(&write, "personal").starts_with("Always allow: every Write request"));
     }
 
     #[test]

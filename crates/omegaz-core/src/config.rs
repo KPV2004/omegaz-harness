@@ -47,6 +47,61 @@ fn default_theme_id() -> String {
     crate::themes::DEFAULT_THEME_ID.to_string()
 }
 
+fn default_light_theme_id() -> String {
+    "paper-light".to_string()
+}
+
+fn default_ui_scale() -> u32 {
+    100
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// App-wide UI preferences in `[ui]`. Every field has a default, so older config files load.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UiSettings {
+    /// Switch between `light_theme` and `dark_theme` with the OS appearance instead of using `theme`.
+    #[serde(default)]
+    pub follow_system_theme: bool,
+    #[serde(default = "default_light_theme_id")]
+    pub light_theme: String,
+    #[serde(default = "default_theme_id")]
+    pub dark_theme: String,
+    /// Interface zoom in percent (text, controls and code alike).
+    #[serde(default = "default_ui_scale")]
+    pub ui_scale: u32,
+    /// System notifications when a Cowork task needs you and omegaZ isn't focused.
+    #[serde(default = "default_true")]
+    pub notifications: bool,
+}
+
+impl Default for UiSettings {
+    fn default() -> Self {
+        Self {
+            follow_system_theme: false,
+            light_theme: default_light_theme_id(),
+            dark_theme: default_theme_id(),
+            ui_scale: default_ui_scale(),
+            notifications: true,
+        }
+    }
+}
+
+impl UiSettings {
+    /// UI scale steps offered in Settings; anything else is snapped to the nearest one.
+    pub const SCALES: [u32; 5] = [90, 100, 110, 125, 150];
+
+    pub fn normalized(mut self) -> Self {
+        self.ui_scale = *Self::SCALES
+            .iter()
+            .min_by_key(|s| s.abs_diff(self.ui_scale))
+            .unwrap_or(&100);
+        self
+    }
+}
+
 /// โครงสร้างหลักของไฟล์ ~/.omegaz/config.toml
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
@@ -56,6 +111,8 @@ pub struct Config {
     pub profiles: BTreeMap<String, ProfileConfig>,
     #[serde(default)]
     pub providers: BTreeMap<String, ProviderSettings>,
+    #[serde(default)]
+    pub ui: UiSettings,
 }
 
 impl Config {
@@ -104,6 +161,7 @@ impl Config {
             theme: default_theme_id(),
             profiles,
             providers: BTreeMap::new(),
+            ui: UiSettings::default(),
         }
     }
 
@@ -174,6 +232,43 @@ pub fn load_config(home: &Path) -> Result<Config> {
     let cfg: Config = toml::from_str(&raw)
         .with_context(|| format!("รูปแบบ TOML ใน {} ไม่ถูกต้อง", config_path.display()))?;
     Ok(cfg)
+}
+
+#[cfg(test)]
+mod ui_settings_tests {
+    use super::*;
+
+    #[test]
+    fn config_without_ui_section_gets_defaults() {
+        let raw = r#"
+default_profile = "personal"
+[profiles.personal]
+provider = "ollama"
+model = "auto"
+knowledge_dir = "profiles/personal/knowledge"
+privacy = "standard"
+"#;
+        let cfg: Config = toml::from_str(raw).expect("old config parses");
+        assert_eq!(cfg.ui, UiSettings::default());
+        assert!(cfg.ui.notifications);
+        assert_eq!(cfg.ui.ui_scale, 100);
+    }
+
+    #[test]
+    fn ui_scale_snaps_to_offered_steps() {
+        let ui = UiSettings {
+            ui_scale: 117,
+            ..UiSettings::default()
+        }
+        .normalized();
+        assert_eq!(ui.ui_scale, 110);
+        let ui = UiSettings {
+            ui_scale: 400,
+            ..UiSettings::default()
+        }
+        .normalized();
+        assert_eq!(ui.ui_scale, 150);
+    }
 }
 
 #[cfg(test)]

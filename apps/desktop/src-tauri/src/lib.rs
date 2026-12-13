@@ -4,12 +4,15 @@ mod cowork_runner;
 mod knowledge;
 mod mod_market;
 mod permissions;
+mod shell_path;
 
 use tauri::{Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // before anything else: apps opened from Finder don't get the terminal's PATH
+    shell_path::inherit_shell_path();
     omegaz_core::observability::init_tracing();
     tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -55,6 +58,8 @@ pub fn run() {
             mod_market::mod_set_tool_trust,
             mod_market::mod_uninstall,
             mod_market::mod_unlink,
+            mod_market::mod_set_tool_ask,
+            mod_market::mod_link,
             mod_market::open_external_url,
             mod_market::resolve_workspace,
             mod_market::apply_patch,
@@ -113,6 +118,9 @@ pub fn run() {
             commands::save_theme,
             commands::delete_theme,
             commands::set_active_theme,
+            commands::set_ui_settings,
+            commands::builtin_theme_ids,
+            commands::reset_theme,
             commands::list_cowork_tasks,
             commands::create_cowork_task,
             commands::update_cowork_plan,

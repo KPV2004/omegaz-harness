@@ -12,12 +12,16 @@ import {
   deleteTheme,
   formatIpcError,
   getConfig,
+  listBuiltinThemeIds,
   listProviderModels,
+  resetTheme,
   saveConfig,
   saveTheme,
 } from "../ipc";
 import {
   applyThemeToDocument,
+  contrastRatio,
+  FALLBACK_THEMES,
   formatBackgroundImageCss,
   hexToRgba,
   invalidThemeTokens,
@@ -35,10 +39,13 @@ import type {
   ProviderSettings,
   ThemeDefinition,
   ThemeTokens,
+  UiSettings,
 } from "../types";
-import { Icon } from "./Icon";
+import { UI_SCALES } from "../types";
+import { REDUCED_TRANSPARENCY_QUERY, useMediaQuery } from "../useMediaQuery";
+import { Icon, type IconName } from "./Icon";
 
-type SettingsSubTab = "appearance" | "profiles" | "providers" | "permissions";
+type SettingsSubTab = "general" | "appearance" | "profiles" | "providers" | "permissions";
 
 interface SettingsViewProps {
   isTauri: boolean;
@@ -49,6 +56,12 @@ interface SettingsViewProps {
   onSelectTheme: (theme: ThemeDefinition) => void;
   onThemesUpdated: (themes: ThemeDefinition[], nextActiveId?: string) => void;
   onSaved: (info: AppInfoDto) => void;
+  /** reports unsaved config edits or an unsaved theme preview, so closing can ask first */
+  onDirtyChange?: (dirty: boolean) => void;
+  /** `[ui]` settings: saved as soon as they change */
+  uiSettings: UiSettings;
+  systemDark: boolean;
+  onUiSettingsChange: (next: UiSettings) => void;
 }
 
 type ProviderField =
@@ -203,8 +216,62 @@ const WALLPAPER_PRESETS: WallpaperPreset[] = [
   },
 ];
 
-/** quick accent choices; any color is still possible with the + picker */
-const ACCENT_PRESETS = ["#8fa8c8", "#d97757", "#e0b341", "#58a678", "#4f7cff", "#9b6cff", "#e05d8a"];
+/**
+ * Quick accent choices, one shade per theme mode: each reaches 4.5:1 on the built-in
+ * backgrounds of its mode (a light theme needs darker accents than a dark one).
+ * Any color is still possible with the + picker, which shows its contrast.
+ */
+const ACCENT_PRESETS: { name: string; dark: string; light: string }[] = [
+  { name: "Slate", dark: "#8fa8c8", light: "#5d6d82" },
+  { name: "Clay", dark: "#d97757", light: "#9e5740" },
+  { name: "Amber", dark: "#e0b341", light: "#826826" },
+  { name: "Green", dark: "#58a678", light: "#3e7655" },
+  { name: "Blue", dark: "#6189ff", light: "#4064cf" },
+  { name: "Violet", dark: "#a175ff", light: "#7a55c9" },
+  { name: "Rose", dark: "#e26590", light: "#ac486a" },
+];
+
+/** Below this surface opacity, text over a busy background gets hard to read */
+const LOW_SURFACE_OPACITY = 60;
+
+/** Profile names become folder names under ~/.omegaz/profiles */
+const PROFILE_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+
+/** Mirrors DEFAULT_STRICT_PROVIDERS in crates/omegaz-core/src/privacy.rs */
+const DEFAULT_STRICT_PROVIDERS = ["ollama", "agy-cli", "claude-code", "gemini-cli", "opencode"];
+
+const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+const MOD = IS_MAC ? "⌘" : "Ctrl+";
+
+const SHORTCUTS: { keys: string; what: string }[] = [
+  { keys: `${MOD}K`, what: "Quick Ask" },
+  { keys: `${MOD}B`, what: "Show or hide the sidebar" },
+  { keys: `${MOD},`, what: "Open or close Settings" },
+  { keys: "Esc", what: "Stop a running chat turn (from the message box)" },
+  { keys: `${IS_MAC ? "⌘" : "Ctrl+"}Enter`, what: "Allow a permission request" },
+  { keys: "Esc", what: "Deny a permission request" },
+  { keys: `${IS_MAC ? "⌥" : "Alt+"}↑ / ↓`, what: "Move a step while editing a Cowork plan" },
+];
+
+const RAIL_ITEMS: { id: SettingsSubTab; label: string; icon: IconName }[] = [
+  { id: "general", label: "General", icon: "settings-2" },
+  { id: "appearance", label: "Appearance", icon: "palette" },
+  { id: "profiles", label: "Profiles", icon: "user" },
+  { id: "providers", label: "Providers", icon: "sliders" },
+  { id: "permissions", label: "Permissions", icon: "shield" },
+];
+
+/** A theme ID from a name, unique among `taken` */
+function uniqueThemeId(name: string, taken: string[]): string {
+  const base = sanitizeThemeId(name) || "custom-theme";
+  let id = base;
+  let n = 2;
+  while (taken.includes(id)) {
+    id = `${base}-${n}`;
+    n += 1;
+  }
+  return id;
+}
 
 const MAX_WALLPAPER_WIDTH = 1920;
 const WALLPAPER_JPEG_QUALITY = 0.82;
@@ -286,8 +353,20 @@ export function SettingsView({
   onSelectTheme,
   onThemesUpdated,
   onSaved,
+  onDirtyChange,
+  uiSettings,
+  systemDark,
+  onUiSettingsChange,
 }: SettingsViewProps) {
   const [subTab, setSubTab] = useState<SettingsSubTab>("appearance");
+  const [appVersion, setAppVersion] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isTauri) return;
+    import("@tauri-apps/api/app")
+      .then(({ getVersion }) => getVersion())
+      .then(setAppVersion)
+      .catch(() => undefined);
+  }, [isTauri]);
 
   const [draft, setDraft] = useState<ConfigDto | null>(null);
   const [allowedDrafts, setAllowedDrafts] = useState<Record<string, string>>(
@@ -309,6 +388,36 @@ export function SettingsView({
     activeTheme ? cloneTheme(activeTheme) : null
   );
   const [isPreviewDirty, setIsPreviewDirty] = useState(false);
+  // Built-in themes are never overwritten by Save (it saves a copy); Reset brings one back.
+  const [builtinIds, setBuiltinIds] = useState<string[]>(() => FALLBACK_THEMES.map((t) => t.id));
+  useEffect(() => {
+    if (!isTauri) return;
+    listBuiltinThemeIds()
+      .then(setBuiltinIds)
+      .catch(() => undefined);
+  }, [isTauri]);
+  // the OS asked for less transparency / more contrast: glass is switched off by styles.css
+  const glassOverriddenByOs = useMediaQuery(REDUCED_TRANSPARENCY_QUERY);
+
+  /**
+   * Where Save will write the draft. A saved custom theme keeps its ID; a new theme gets an
+   * ID from its name; a built-in theme is saved as a copy, so the shipped one stays
+   * resettable and keeps getting fixes.
+   */
+  const plannedThemeSave = (draftTheme: ThemeDefinition) => {
+    const currentId = sanitizeThemeId(draftTheme.id);
+    const savedIds = themes.map((t) => t.id);
+    const name = draftTheme.name.trim() || currentId;
+    if (builtinIds.includes(currentId)) {
+      const builtinName = themes.find((t) => t.id === currentId)?.name;
+      const copyName = name === builtinName ? `${name} Custom` : name;
+      return { id: uniqueThemeId(copyName, savedIds), name: copyName, isCopyOfBuiltin: true };
+    }
+    if (savedIds.includes(currentId)) {
+      return { id: currentId, name, isCopyOfBuiltin: false };
+    }
+    return { id: uniqueThemeId(name, savedIds), name, isCopyOfBuiltin: false };
+  };
   const [isSavingTheme, setIsSavingTheme] = useState(false);
   const [isDeletingTheme, setIsDeletingTheme] = useState(false);
   const [isProcessingWallpaper, setIsProcessingWallpaper] = useState(false);
@@ -373,6 +482,15 @@ export function SettingsView({
       setThemeDraft(cloneTheme(activeTheme));
     }
   }, [activeTheme, themeDraft]);
+
+  // The shown theme changed from outside the editor (OS switched light/dark, a light/dark
+  // slot was picked): follow it, unless there is an unsaved preview to keep.
+  const lastActiveIdRef = useRef(activeThemeId);
+  useEffect(() => {
+    if (lastActiveIdRef.current === activeThemeId) return;
+    lastActiveIdRef.current = activeThemeId;
+    if (activeTheme && !isPreviewDirty) setThemeDraft(cloneTheme(activeTheme));
+  }, [activeThemeId, activeTheme, isPreviewDirty]);
 
   const apiStatusById = useMemo(
     () => new Map(apiProviders.map((a) => [a.id, a])),
@@ -512,8 +630,7 @@ export function SettingsView({
       );
       return;
     }
-    const sanitizedId = sanitizeThemeId(themeDraft.id);
-    const trimmedName = themeDraft.name.trim() || sanitizedId;
+    const { id: sanitizedId, name: trimmedName } = plannedThemeSave(themeDraft);
     const normalizedTheme: ThemeDefinition = {
       ...cloneTheme(themeDraft),
       id: sanitizedId,
@@ -554,6 +671,34 @@ export function SettingsView({
     }
   };
 
+  /** Puts a built-in theme back to how it shipped (deletes its file). */
+  const handleResetTheme = async () => {
+    if (!themeDraft || isDeletingTheme) return;
+    const targetId = sanitizeThemeId(themeDraft.id);
+    if (!builtinIds.includes(targetId)) return;
+    const name = themes.find((t) => t.id === targetId)?.name ?? targetId;
+    if (!window.confirm(`Reset "${name}" to the built-in version? Your edits to it will be lost.`)) {
+      return;
+    }
+    setIsDeletingTheme(true);
+    setError(null);
+    try {
+      const refreshed = await resetTheme(targetId);
+      onThemesUpdated(refreshed, activeThemeId);
+      const restored = refreshed.find((t) => t.id === targetId);
+      if (restored) {
+        setThemeDraft(cloneTheme(restored));
+        if (targetId === activeThemeId) applyThemeToDocument(restored);
+      }
+      setIsPreviewDirty(false);
+      setSavedToast(`"${name}" is back to the built-in version.`);
+    } catch (err) {
+      setError(formatIpcError(err));
+    } finally {
+      setIsDeletingTheme(false);
+    }
+  };
+
   const handleDeleteTheme = async () => {
     if (!themeDraft || isDeletingTheme) return;
     const targetId = sanitizeThemeId(themeDraft.id);
@@ -590,6 +735,64 @@ export function SettingsView({
     } finally {
       setIsDeletingTheme(false);
     }
+  };
+
+  const [newProfileName, setNewProfileName] = useState("");
+  const newProfileError = (() => {
+    const n = newProfileName.trim();
+    if (!n) return null;
+    if (!PROFILE_NAME_RE.test(n)) {
+      return "Use lowercase letters, digits, - or _ (up to 32), starting with a letter or digit.";
+    }
+    if (draft?.profiles[n]) return `There is already a profile called "${n}".`;
+    return null;
+  })();
+
+  const addProfile = () => {
+    const name = newProfileName.trim();
+    if (!draft || !name || newProfileError) return;
+    const base = draft.profiles[draft.default_profile] ?? Object.values(draft.profiles)[0];
+    setDraft((prev) =>
+      prev
+        ? {
+            ...prev,
+            profiles: {
+              ...prev.profiles,
+              [name]: {
+                provider: base?.provider ?? "ollama",
+                model: base?.model ?? "auto",
+                api_key_env: "",
+                knowledge_dir: `profiles/${name}/knowledge`,
+                privacy: "standard",
+                allowed_providers: [],
+              },
+            },
+          }
+        : prev
+    );
+    setNewProfileName("");
+  };
+
+  const deleteProfile = (name: string) => {
+    if (!draft || name === draft.default_profile || Object.keys(draft.profiles).length <= 1) return;
+    if (
+      !window.confirm(
+        `Remove profile "${name}"? Its chats, knowledge and permission rules stay on disk in ${homeDir}/profiles/${name} until you delete that folder. Takes effect when you save.`
+      )
+    ) {
+      return;
+    }
+    setDraft((prev) => {
+      if (!prev) return prev;
+      const profiles = { ...prev.profiles };
+      delete profiles[name];
+      return { ...prev, profiles };
+    });
+    setAllowedDrafts((prev) => {
+      const next = { ...prev };
+      delete next[name];
+      return next;
+    });
   };
 
   const updateProfile = (
@@ -705,16 +908,30 @@ export function SettingsView({
 
   const profileNames = draft ? sortProfileNames(Object.keys(draft.profiles)) : [];
   const isDirty = Boolean(draft) && savedSnapshot !== null && JSON.stringify(draft) !== savedSnapshot;
+  const hasUnsavedChanges = isDirty || isPreviewDirty;
+  // accent on the main panel color: links, highlights and focus rings sit there
+  const accentContrast = themeDraft
+    ? contrastRatio(themeDraft.tokens.accent, themeDraft.tokens.bg_surface)
+    : null;
+  useEffect(() => {
+    onDirtyChange?.(hasUnsavedChanges);
+  }, [hasUnsavedChanges, onDirtyChange]);
   const sanitizedDraftId = themeDraft ? sanitizeThemeId(themeDraft.id) : "";
   const canDeleteDraft =
     Boolean(themeDraft) &&
     sanitizedDraftId !== activeThemeId &&
+    // a built-in theme's file is removed with "Reset to default" instead
+    !builtinIds.includes(sanitizedDraftId) &&
     themes.some((t) => t.id === sanitizedDraftId);
 
   const sectionMeta: Record<
     SettingsSubTab,
     { title: string; subtitle: string }
   > = {
+    general: {
+      title: "General",
+      subtitle: "Notifications, keyboard shortcuts and where omegaZ keeps its files.",
+    },
     appearance: {
       title: "Appearance",
       subtitle: "Pick a theme, then tweak its accent, background and glass. Changes preview live.",
@@ -739,100 +956,18 @@ export function SettingsView({
     <div className="settings-layout">
       <aside className="settings-rail" aria-label="Settings Sections">
         <nav className="settings-rail-nav">
-          <button
-            type="button"
-            className={`settings-rail-item ${
-              subTab === "appearance" ? "is-active" : ""
-            }`}
-            onClick={() => setSubTab("appearance")}
-            aria-current={subTab === "appearance" ? "page" : undefined}
-          >
-            <svg
-              className="settings-rail-icon"
-              width="15"
-              height="15"
-              viewBox="0 0 16 16"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
+          {RAIL_ITEMS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`settings-rail-item ${subTab === item.id ? "is-active" : ""}`}
+              onClick={() => setSubTab(item.id)}
+              aria-current={subTab === item.id ? "page" : undefined}
             >
-              <circle cx="8" cy="8" r="6" />
-              <circle cx="6" cy="6.25" r="0.85" fill="currentColor" stroke="none" />
-              <circle cx="9.75" cy="5.75" r="0.85" fill="currentColor" stroke="none" />
-              <circle cx="10.75" cy="9.25" r="0.85" fill="currentColor" stroke="none" />
-              <circle cx="6.75" cy="10.25" r="0.85" fill="currentColor" stroke="none" />
-            </svg>
-            <span>Appearance</span>
-          </button>
-
-          <button
-            type="button"
-            className={`settings-rail-item ${
-              subTab === "profiles" ? "is-active" : ""
-            }`}
-            onClick={() => setSubTab("profiles")}
-            aria-current={subTab === "profiles" ? "page" : undefined}
-          >
-            <svg
-              className="settings-rail-icon"
-              width="15"
-              height="15"
-              viewBox="0 0 16 16"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <circle cx="8" cy="5.25" r="2.75" />
-              <path d="M3 13.25c.75-2.2 2.55-3.5 5-3.5s4.25 1.3 5 3.5" />
-            </svg>
-            <span>Profiles</span>
-          </button>
-
-          <button
-            type="button"
-            className={`settings-rail-item ${
-              subTab === "providers" ? "is-active" : ""
-            }`}
-            onClick={() => setSubTab("providers")}
-            aria-current={subTab === "providers" ? "page" : undefined}
-          >
-            <svg
-              className="settings-rail-icon"
-              width="15"
-              height="15"
-              viewBox="0 0 16 16"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />
-              <circle cx="5.5" cy="4.5" r="1.25" fill="var(--bg-sidebar)" />
-              <circle cx="10.5" cy="8" r="1.25" fill="var(--bg-sidebar)" />
-              <circle cx="6.5" cy="11.5" r="1.25" fill="var(--bg-sidebar)" />
-            </svg>
-            <span>Providers</span>
-          </button>
-
-          <button
-            type="button"
-            className={`settings-rail-item ${
-              subTab === "permissions" ? "is-active" : ""
-            }`}
-            onClick={() => setSubTab("permissions")}
-            aria-current={subTab === "permissions" ? "page" : undefined}
-          >
-            <Icon name="shield" size={15} className="settings-rail-icon" />
-            <span>Permissions</span>
-          </button>
+              <Icon name={item.icon} size={15} className="settings-rail-icon" />
+              <span>{item.label}</span>
+            </button>
+          ))}
         </nav>
 
         <div className="settings-rail-footer" title={homeDir}>
@@ -883,13 +1018,141 @@ export function SettingsView({
           </div>
         )}
 
-        {subTab === "permissions" ? (
+        {subTab === "general" ? (
+          <>
+            <section className="ap-section" aria-label="Notifications">
+              <h4 className="ap-title">Notifications</h4>
+              <div className="ap-row">
+                <div className="ap-row-label">
+                  <span>Tell me when Cowork needs me</span>
+                  <small>
+                    A system notification when a task waits for your OK, is ready for review or
+                    fails, only while omegaZ isn&apos;t the window in front
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={uiSettings.notifications}
+                  aria-label="Cowork notifications"
+                  className={`toggle-switch ${uiSettings.notifications ? "is-on" : ""}`}
+                  onClick={() =>
+                    onUiSettingsChange({ ...uiSettings, notifications: !uiSettings.notifications })
+                  }
+                >
+                  <span className="toggle-switch-thumb" aria-hidden="true" />
+                </button>
+              </div>
+            </section>
+
+            <section className="ap-section" aria-label="Keyboard shortcuts">
+              <h4 className="ap-title">Keyboard shortcuts</h4>
+              <dl className="gn-shortcuts">
+                {SHORTCUTS.map((sc) => (
+                  <div key={`${sc.keys}-${sc.what}`} className="gn-shortcut">
+                    <dt>
+                      <kbd>{sc.keys}</kbd>
+                    </dt>
+                    <dd>{sc.what}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+
+            <section className="ap-section" aria-label="About">
+              <h4 className="ap-title">About</h4>
+              <dl className="gn-about">
+                <div>
+                  <dt>Version</dt>
+                  <dd>{appVersion ?? "–"}</dd>
+                </div>
+                <div>
+                  <dt>Data folder</dt>
+                  <dd>
+                    <code>{homeDir}</code>
+                  </dd>
+                </div>
+              </dl>
+            </section>
+          </>
+        ) : subTab === "permissions" ? (
           <PermissionRules
             isTauri={isTauri}
             profiles={draft ? sortProfileNames(Object.keys(draft.profiles)) : []}
           />
         ) : subTab === "appearance" ? (
           <>
+            <section className="ap-section" aria-label="Display">
+              <h4 className="ap-title">Display</h4>
+              <div className="ap-row">
+                <div className="ap-row-label">
+                  <span>Match system appearance</span>
+                  <small>Use a light theme by day and a dark one when {IS_MAC ? "macOS" : "your system"} switches to dark</small>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={uiSettings.follow_system_theme}
+                  aria-label="Match system appearance"
+                  className={`toggle-switch ${uiSettings.follow_system_theme ? "is-on" : ""}`}
+                  onClick={() =>
+                    onUiSettingsChange({
+                      ...uiSettings,
+                      follow_system_theme: !uiSettings.follow_system_theme,
+                    })
+                  }
+                >
+                  <span className="toggle-switch-thumb" aria-hidden="true" />
+                </button>
+              </div>
+              {uiSettings.follow_system_theme && (
+                <div className="ap-row">
+                  <div className="ap-row-label">
+                    <span>Light and dark themes</span>
+                    <small>
+                      Showing the {systemDark ? "dark" : "light"} one now. Picking a theme below
+                      fills the matching slot.
+                    </small>
+                  </div>
+                  <div className="ap-pair">
+                    {(["light", "dark"] as const).map((mode) => {
+                      const key = mode === "light" ? "light_theme" : "dark_theme";
+                      return (
+                        <label key={mode} className="settings-field">
+                          <span className="settings-field-label">{mode === "light" ? "Light" : "Dark"}</span>
+                          <select
+                            className="settings-select"
+                            value={uiSettings[key]}
+                            onChange={(e) => onUiSettingsChange({ ...uiSettings, [key]: e.target.value })}
+                          >
+                            {themes
+                              .filter((t) => (t.mode === "light") === (mode === "light"))
+                              .map((t) => (
+                                <option key={t.id} value={t.id}>
+                                  {t.name}
+                                </option>
+                              ))}
+                          </select>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              <div className="ap-row">
+                <div className="ap-row-label">
+                  <span>Interface size</span>
+                  <small>Text, controls and code, all together</small>
+                </div>
+                <Segmented
+                  value={String(uiSettings.ui_scale)}
+                  options={UI_SCALES.map((n) => ({ id: String(n), label: `${n}%` }))}
+                  onChange={(v) => onUiSettingsChange({ ...uiSettings, ui_scale: Number(v) })}
+                  ariaLabel="Interface size"
+                />
+              </div>
+            </section>
+
             <section className="ap-section" aria-label="Theme">
               <h4 className="ap-title">
                 Theme
@@ -975,6 +1238,12 @@ export function SettingsView({
                       <div className="ap-theme-meta">
                         <span className="ap-theme-name">{theme.name}</span>
                         {theme.tokens.glass_mode && <span className="ap-tag">Glass</span>}
+                        {uiSettings.follow_system_theme && uiSettings.light_theme === theme.id && (
+                          <span className="ap-tag">Light slot</span>
+                        )}
+                        {uiSettings.follow_system_theme && uiSettings.dark_theme === theme.id && (
+                          <span className="ap-tag">Dark slot</span>
+                        )}
                         {isActive && <Icon name="check" size={13} />}
                       </div>
                     </button>
@@ -996,19 +1265,23 @@ export function SettingsView({
                     <small>Buttons, links and highlights</small>
                   </div>
                   <div className="ap-swatches">
-                    {ACCENT_PRESETS.map((hex) => (
-                      <button
-                        key={hex}
-                        type="button"
-                        className={`ap-swatch ${
-                          themeDraft.tokens.accent.toLowerCase() === hex ? "is-active" : ""
-                        }`}
-                        style={{ backgroundColor: hex }}
-                        onClick={() => updateThemeToken("accent", hex)}
-                        aria-label={`Accent ${hex}`}
-                        title={hex}
-                      />
-                    ))}
+                    {ACCENT_PRESETS.map((preset) => {
+                      const hex = themeDraft.mode === "light" ? preset.light : preset.dark;
+                      return (
+                        <button
+                          key={preset.name}
+                          type="button"
+                          className={`ap-swatch ${
+                            themeDraft.tokens.accent.toLowerCase() === hex ? "is-active" : ""
+                          }`}
+                          style={{ backgroundColor: hex }}
+                          onClick={() => updateThemeToken("accent", hex)}
+                          aria-label={`Accent ${preset.name}`}
+                          aria-pressed={themeDraft.tokens.accent.toLowerCase() === hex}
+                          title={`${preset.name} ${hex}`}
+                        />
+                      );
+                    })}
                     <label className="ap-swatch is-custom" title="Custom color">
                       <input
                         type="color"
@@ -1020,6 +1293,19 @@ export function SettingsView({
                     </label>
                   </div>
                 </div>
+                {accentContrast !== null && (
+                  <p
+                    className={`ap-contrast ${accentContrast < 4.5 ? "is-warn" : ""}`}
+                    role={accentContrast < 4.5 ? "status" : undefined}
+                  >
+                    Accent contrast {accentContrast.toFixed(1)}:1 on panels
+                    {accentContrast < 4.5
+                      ? accentContrast < 3
+                        ? ". Too low: links and highlights will be hard to see. Aim for 4.5:1."
+                        : ". Below 4.5:1: fine for buttons and icons, hard to read as text."
+                      : ". Easy to read."}
+                  </p>
+                )}
 
                 <div className="ap-row">
                   <div className="ap-row-label">
@@ -1117,12 +1403,18 @@ export function SettingsView({
                     <span className="toggle-switch-thumb" aria-hidden="true" />
                   </button>
                 </div>
+                {themeDraft.tokens.glass_mode && glassOverriddenByOs && (
+                  <p className="ap-contrast is-warn" role="status">
+                    Glass is off right now because {IS_MAC ? "macOS" : "your system"} asks for reduced
+                    transparency or more contrast. Panels stay solid until that setting changes.
+                  </p>
+                )}
                 {themeDraft.tokens.glass_mode && (
                   <div className="ap-glass">
                   <div className="glass-sliders-grid">
                     <label className="glass-slider-field">
                       <div className="glass-slider-header">
-                        <span className="settings-field-label">Glass Blur</span>
+                        <span className="settings-field-label">Glass blur</span>
                         <span className="glass-slider-value">
                           {themeDraft.tokens.glass_blur ?? 16}px
                         </span>
@@ -1143,7 +1435,7 @@ export function SettingsView({
                     <label className="glass-slider-field">
                       <div className="glass-slider-header">
                         <span className="settings-field-label">
-                          Surface Opacity
+                          Surface opacity
                         </span>
                         <span className="glass-slider-value">
                           {themeDraft.tokens.surface_opacity ?? 78}%
@@ -1168,7 +1460,7 @@ export function SettingsView({
                     <label className="glass-slider-field">
                       <div className="glass-slider-header">
                         <span className="settings-field-label">
-                          Background Veil
+                          Background dimming
                         </span>
                         <span className="glass-slider-value">
                           {themeDraft.tokens.bg_overlay_opacity ?? 55}%
@@ -1190,6 +1482,15 @@ export function SettingsView({
                       />
                     </label>
                   </div>
+                  {(themeDraft.tokens.surface_opacity ?? 78) < LOW_SURFACE_OPACITY && (
+                    <p className="ap-contrast is-warn" role="status">
+                      Below {LOW_SURFACE_OPACITY}% surface opacity, text over a busy background gets
+                      hard to read.
+                    </p>
+                  )}
+                  <p className="ap-contrast">
+                    Background dimming darkens or lightens the image behind the panels.
+                  </p>
 
                   </div>
                 )}
@@ -1225,17 +1526,20 @@ export function SettingsView({
                               }`}
                               aria-label={`${label} hex value`}
                               aria-invalid={!isValidCssColor(rawValue)}
-                              title={
-                                isValidCssColor(rawValue)
-                                  ? undefined
-                                  : "Not a valid color yet. The preview keeps the last valid value."
-                              }
                               value={rawValue}
                               onChange={(e) =>
                                 updateThemeToken(key, e.target.value)
                               }
+                              aria-describedby={
+                                isValidCssColor(rawValue) ? undefined : `theme-color-error-${key}`
+                              }
                             />
                           </div>
+                          {!isValidCssColor(rawValue) && (
+                            <span className="theme-color-error" id={`theme-color-error-${key}`}>
+                              Not a color yet: the preview keeps the last valid one.
+                            </span>
+                          )}
                         </div>
                       );
                     })}
@@ -1313,22 +1617,6 @@ export function SettingsView({
                   </label>
 
                   <label className="settings-field">
-                    <span className="settings-field-label">ID (filename)</span>
-                    <input
-                      type="text"
-                      className="workbench-input settings-mono-input"
-                      value={themeDraft.id}
-                      onChange={(e) =>
-                        updateThemeDraft((prev) => ({
-                          ...prev,
-                          id: e.target.value,
-                        }))
-                      }
-                      placeholder="custom-theme"
-                    />
-                  </label>
-
-                  <label className="settings-field">
                     <span className="settings-field-label">Mode</span>
                     <select
                       className="settings-select"
@@ -1340,8 +1628,8 @@ export function SettingsView({
                         }))
                       }
                     >
-                      <option value="dark">dark</option>
-                      <option value="light">light</option>
+                      <option value="dark">Dark</option>
+                      <option value="light">Light</option>
                     </select>
                   </label>
 
@@ -1364,8 +1652,20 @@ export function SettingsView({
 
                     <div className="ap-file-actions">
                       <span className="ap-file-path">
-                        {homeDir}/themes/{sanitizedDraftId}.toml
+                        Saves to {homeDir}/themes/{plannedThemeSave(themeDraft).id}.toml
                       </span>
+                      {builtinIds.includes(sanitizedDraftId) && (
+                        <button
+                          type="button"
+                          className="sp-link"
+                          onClick={() => void handleResetTheme()}
+                          disabled={isSavingTheme || isDeletingTheme}
+                          title="Delete your edits to this built-in theme and use the shipped version"
+                        >
+                          <Icon name="refresh" size={12} />
+                          Reset to default
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="sp-link ap-delete"
@@ -1388,7 +1688,11 @@ export function SettingsView({
 
             {isPreviewDirty && themeDraft && (
               <div className="sp-savebar" role="region" aria-label="Unsaved theme changes">
-                <span>Previewing changes to {themeDraft.name}</span>
+                <span>
+                  {plannedThemeSave(themeDraft).isCopyOfBuiltin
+                    ? `Previewing changes. Saving creates "${plannedThemeSave(themeDraft).name}"; the built-in theme stays as shipped.`
+                    : `Previewing changes to ${themeDraft.name}`}
+                </span>
                 <button
                   type="button"
                   className="btn"
@@ -1464,6 +1768,19 @@ export function SettingsView({
                           <Icon name="book" size={11} />
                           {profile.knowledge_dir}
                         </span>
+                        {!isDefault && profileNames.length > 1 && (
+                          <button
+                            type="button"
+                            className="sp-link sp-profile-remove"
+                            onClick={() => deleteProfile(name)}
+                            disabled={isSaving}
+                            aria-label={`Remove profile ${name}`}
+                            title="Remove this profile (its files stay on disk)"
+                          >
+                            <Icon name="trash" size={12} />
+                            Remove
+                          </button>
+                        )}
                       </header>
 
                       <div className="sp-fields">
@@ -1507,13 +1824,27 @@ export function SettingsView({
                           />
                         </div>
                       </div>
+                      <p className="sp-privacy-note">
+                        {isStrict
+                          ? "Strict: only the providers below can be used with this profile; any other is blocked before anything is sent."
+                          : "Standard: any provider can be used."}{" "}
+                        In both modes, API keys, tokens and passwords you type (chat messages,
+                        Cowork goals, rules, guidance and plan steps) are replaced with a
+                        placeholder before they are sent. Files an agent opens by itself are not
+                        filtered.
+                      </p>
 
                       {isStrict && (
                         <div className="sp-strict">
                           <span className="sp-label">
                             Only these providers may see this profile&apos;s data
                             {allowed.length === 0 && (
-                              <span className="sp-warn">none chosen yet</span>
+                              <span className="sp-warn">
+                                None chosen, so the default list applies:{" "}
+                                {DEFAULT_STRICT_PROVIDERS.map(
+                                  (id) => PROVIDER_CARDS.find((c) => c.id === id)?.label ?? id
+                                ).join(", ")}
+                              </span>
                             )}
                           </span>
                           <ProviderChips
@@ -1533,6 +1864,44 @@ export function SettingsView({
                     </section>
                   );
                 })}
+                <form
+                  className="sp-add-profile"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    addProfile();
+                  }}
+                >
+                  <label className="settings-field">
+                    <span className="settings-field-label">New profile</span>
+                    <input
+                      type="text"
+                      className="workbench-input"
+                      value={newProfileName}
+                      onChange={(e) => setNewProfileName(e.target.value.toLowerCase())}
+                      placeholder="e.g. side-project"
+                      aria-invalid={Boolean(newProfileError)}
+                      aria-describedby={newProfileError ? "new-profile-error" : "new-profile-hint"}
+                      disabled={isSaving}
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    className="btn"
+                    disabled={isSaving || !newProfileName.trim() || Boolean(newProfileError)}
+                  >
+                    <Icon name="plus" size={12} /> Add profile
+                  </button>
+                  {newProfileError ? (
+                    <span className="theme-color-error" id="new-profile-error">
+                      {newProfileError}
+                    </span>
+                  ) : (
+                    <span className="sp-privacy-note" id="new-profile-hint">
+                      Starts with the default profile&apos;s agent and model. Renaming isn&apos;t
+                      supported yet: chats, knowledge and Cowork tasks are stored under the name.
+                    </span>
+                  )}
+                </form>
               </div>
             )}
 

@@ -1,24 +1,43 @@
 import { useState } from "react";
 import {
   formatIpcError,
+  modLink,
   modSetEnabled,
+  modSetToolAsk,
   modSetToolTrust,
   modUninstall,
   modUnlink,
   openExternalUrl,
+  pickWorkspaceFolder,
 } from "../ipc";
-import type { ManagedModDto, ManagedModsDto } from "../types";
+import type { ManagedModDto, ManagedModsDto, ModSummaryDto } from "../types";
 import { Icon } from "./Icon";
+import { ModPanelFrame } from "./ModPanelFrame";
 
 interface ModManagerProps {
   data: ManagedModsDto | null;
   loadError: string | null;
   busySource: string | null;
+  /** enabled mods as Chat sees them: prompt preview and UI panel */
+  summaries: ModSummaryDto[];
+  /** the mod active in Chat (by name) */
+  activeInChat: string | null;
+  onUseInChat: (modName: string) => void;
   onChanged: () => void;
   onUpdate: (source: string, gitRef?: string) => void;
 }
 
-export function ModManager({ data, loadError, busySource, onChanged, onUpdate }: ModManagerProps) {
+export function ModManager({
+  data,
+  loadError,
+  busySource,
+  summaries,
+  activeInChat,
+  onUseInChat,
+  onChanged,
+  onUpdate,
+}: ModManagerProps) {
+  const [linking, setLinking] = useState(false);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -34,6 +53,27 @@ export function ModManager({ data, loadError, busySource, onChanged, onUpdate }:
       setPendingId(null);
     }
   };
+
+  const linkFolder = async () => {
+    setActionError(null);
+    setLinking(true);
+    try {
+      const path = await pickWorkspaceFolder();
+      if (!path) return;
+      await modLink(path);
+      onChanged();
+    } catch (err) {
+      setActionError(formatIpcError(err));
+    } finally {
+      setLinking(false);
+    }
+  };
+
+  const linkButton = (
+    <button type="button" className="btn" onClick={() => void linkFolder()} disabled={linking}>
+      <Icon name="folder" size={13} /> {linking ? "Linking…" : "Link a folder…"}
+    </button>
+  );
 
   if (loadError) {
     return (
@@ -56,10 +96,18 @@ export function ModManager({ data, loadError, busySource, onChanged, onUpdate }:
         </div>
       )}
 
-      {data.mods.length === 0 && (
+      {data.mods.length === 0 ? (
         <div className="mods-empty">
-          No mods installed. Find one in Browse, or link a local folder with{" "}
-          <code>omegaz mod link &lt;path&gt;</code>.
+          <p>No mods installed. Find one in Browse, or link a mod folder on this computer.</p>
+          {linkButton}
+        </div>
+      ) : (
+        <div className="managed-toolbar">
+          <span className="card-desc">
+            A mod adds instructions, knowledge files and tools to Chat. Turn one on, then pick it
+            in the sidebar or with Use in Chat.
+          </span>
+          {linkButton}
         </div>
       )}
 
@@ -69,6 +117,9 @@ export function ModManager({ data, loadError, busySource, onChanged, onUpdate }:
           mod={m}
           profiles={data.profiles}
           allProfiles={allProfiles}
+          summary={summaries.find((sm) => sm.id === m.id || sm.name === m.name)}
+          isActiveInChat={activeInChat !== null && activeInChat === m.name}
+          onUseInChat={() => onUseInChat(m.name)}
           pending={pendingId === m.id}
           updating={busySource !== null && busySource === sourceOf(m)}
           onToggleEnabled={() => void run(m.id, () => modSetEnabled(m.id, !m.enabled))}
@@ -80,6 +131,7 @@ export function ModManager({ data, loadError, busySource, onChanged, onUpdate }:
           onToggleTrust={(tool, trusted) =>
             void run(m.id, () => modSetToolTrust(m.id, tool, trusted))
           }
+          onToggleAsk={(tool, ask) => void run(m.id, () => modSetToolAsk(m.id, tool, ask))}
           onUninstall={() => {
             if (window.confirm(`Uninstall ${m.id}? Its files in the mod store will be deleted.`)) {
               void run(m.id, () => modUninstall(m.id));
@@ -109,6 +161,10 @@ export function ModManager({ data, loadError, busySource, onChanged, onUpdate }:
 
 interface CardProps {
   mod: ManagedModDto;
+  summary?: ModSummaryDto;
+  isActiveInChat: boolean;
+  onUseInChat: () => void;
+  onToggleAsk: (tool: string, ask: boolean) => void;
   profiles: { name: string; strict: boolean }[];
   allProfiles: string[];
   pending: boolean;
@@ -123,6 +179,10 @@ interface CardProps {
 
 function ManagedModCard({
   mod: m,
+  summary,
+  isActiveInChat,
+  onUseInChat,
+  onToggleAsk,
   profiles,
   allProfiles,
   pending,
@@ -136,6 +196,9 @@ function ManagedModCard({
 }: CardProps) {
   const allowed = (name: string) => m.profiles.length === 0 || m.profiles.includes(name);
   const repoUrl = m.repo ? `https://github.com/${m.repo}` : null;
+  const [showPanel, setShowPanel] = useState(false);
+  const panelHtml = m.enabled ? summary?.ui_panel_html ?? null : null;
+  const lockedProfile = m.profiles.length === 1;
 
   return (
     <article className={`market-card ${m.enabled ? "" : "is-disabled"}`}>
@@ -145,6 +208,7 @@ function ManagedModCard({
             <span className="market-mod-name">{m.name}</span>
             <span className="pill">v{m.version}</span>
             <span className="pill is-muted">{m.source}</span>
+            {isActiveInChat && <span className="pill is-accent">Active in Chat</span>}
             {m.id !== m.name && <code className="market-mod-path">{m.id}</code>}
           </div>
           {m.description && <p className="card-desc">{m.description}</p>}
@@ -204,11 +268,22 @@ function ManagedModCard({
                   onClick={() => onToggleProfile(p.name)}
                 >
                   {p.name}
-                  {p.strict && <Icon name="lock" size={11} label="privacy strict" />}
+                  {p.strict && (
+                    <span className="profile-chip-note">
+                      <Icon name="lock" size={11} /> strict
+                    </span>
+                  )}
                 </button>
               );
             })}
           </div>
+          {!m.enabled ? (
+            <p className="managed-note">Turn the mod on to choose its profiles.</p>
+          ) : lockedProfile && allProfiles.length > 1 ? (
+            <p className="managed-note">
+              At least one profile stays allowed. To stop using the mod everywhere, turn it off.
+            </p>
+          ) : null}
         </div>
       )}
 
@@ -223,7 +298,7 @@ function ManagedModCard({
                   <code className="install-cmd">{t.command}</code>
                 </div>
                 {m.source === "github" ? (
-                  <label className="managed-trust" title="Run without asking each time">
+                  <label className="managed-trust">
                     <input
                       type="checkbox"
                       checked={t.trusted}
@@ -232,14 +307,60 @@ function ManagedModCard({
                     />
                     Always allow
                   </label>
+                ) : t.require_approval && !t.asked ? (
+                  <span className="pill is-muted" title="The mod's manifest asks first">
+                    asks first
+                  </span>
                 ) : (
-                  <span className="pill is-muted">
-                    {t.require_approval ? "asks first" : "auto-approved"}
+                  <span className="managed-ask">
+                    {!t.require_approval && <span className="pill is-warn">runs without asking</span>}
+                    <label className="managed-trust">
+                      <input
+                        type="checkbox"
+                        checked={t.asked}
+                        disabled={pending}
+                        onChange={(e) => onToggleAsk(t.name, e.target.checked)}
+                      />
+                      Ask first
+                    </label>
                   </span>
                 )}
               </li>
             ))}
           </ul>
+          <p className="managed-note">
+            {m.source === "github"
+              ? "Tools ask before every run unless you tick Always allow. If an update changes a tool's command, Always allow is turned off for it."
+              : "This mod comes from a folder on this computer, so its own settings decide which tools run without asking. Tick Ask first to override that."}
+          </p>
+        </div>
+      )}
+
+      {summary && (
+        <details className="managed-details">
+          <summary>
+            What it adds to Chat · {summary.knowledge_count} knowledge{" "}
+            {summary.knowledge_count === 1 ? "file" : "files"}
+          </summary>
+          {summary.tags.length > 0 && (
+            <div className="tag-row">
+              {summary.tags.map((tag) => (
+                <span key={tag} className="pill is-muted">
+                  #{tag}
+                </span>
+              ))}
+            </div>
+          )}
+          <span className="managed-label">Instructions added to the prompt</span>
+          <pre className="cag-block">
+            {summary.cag_preview.trim().length > 0 ? summary.cag_preview : "(none)"}
+          </pre>
+        </details>
+      )}
+
+      {panelHtml && showPanel && (
+        <div className="mod-ui-mount">
+          <ModPanelFrame title={summary?.ui_panel_title ?? m.name} html={panelHtml} />
         </div>
       )}
 
@@ -249,8 +370,23 @@ function ManagedModCard({
         </div>
       ))}
 
-      {(m.source === "github" || m.source === "link") && (
+      {(m.source === "github" || m.source === "link" || (m.enabled && summary)) && (
         <div className="managed-actions">
+          {m.enabled && summary && !isActiveInChat && (
+            <button type="button" className="btn btn-primary" onClick={onUseInChat}>
+              Use in Chat
+            </button>
+          )}
+          {panelHtml && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setShowPanel((v) => !v)}
+              aria-expanded={showPanel}
+            >
+              {showPanel ? "Hide panel" : `Open ${summary?.ui_panel_title ?? "panel"}`}
+            </button>
+          )}
           {m.source === "github" && (
             <>
               <button type="button" className="btn" onClick={onUpdate} disabled={pending || updating}>

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useDialogFocus } from "./useDialogFocus";
 import {
   formatIpcError,
   openExternalUrl,
@@ -98,6 +99,21 @@ interface DialogProps {
 function ModInstallDialog({ state, profiles, onClose, onConfirm, onRetry }: DialogProps) {
   const preview = state.kind === "error" ? state.preview : state.preview;
   const installing = state.kind === "installing";
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const trapTab = useDialogFocus(dialogRef, true);
+  const changes = preview?.action === "update" ? preview.changes : null;
+  const isNewStep = (cmd: string) => Boolean(changes?.new_build_steps.includes(cmd));
+  const toolChange = (name: string) =>
+    changes?.added_tools.includes(name)
+      ? "new"
+      : changes?.changed_tools.includes(name)
+        ? "changed"
+        : null;
+  const nothingRisky =
+    changes !== null &&
+    changes.new_build_steps.length === 0 &&
+    changes.added_tools.length === 0 &&
+    changes.changed_tools.length === 0;
 
   const [selected, setSelected] = useState<Set<string>>(() =>
     initialSelection(preview, profiles)
@@ -152,10 +168,13 @@ function ModInstallDialog({ state, profiles, onClose, onConfirm, onRetry }: Dial
       }}
     >
       <div
+        ref={dialogRef}
         className="modal-dialog install-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="install-modal-title"
+        tabIndex={-1}
+        onKeyDown={trapTab}
       >
         <div className="modal-header">
           <h2 id="install-modal-title" className="modal-title">
@@ -225,7 +244,40 @@ function ModInstallDialog({ state, profiles, onClose, onConfirm, onRetry }: Dial
                     >
                       view source at {short(preview.commit)}
                     </button>
+                    {preview.compare_url && (
+                      <>
+                        {" · "}
+                        <button
+                          type="button"
+                          className="link-btn"
+                          onClick={() => void openExternalUrl(preview.compare_url!)}
+                        >
+                          see what changed since {short(preview.previous_commit)}
+                        </button>
+                      </>
+                    )}
                   </div>
+                  {changes && (
+                    <div
+                      className={`install-alert ${nothingRisky ? "is-ok" : "is-warn"}`}
+                      role="status"
+                    >
+                      {nothingRisky
+                        ? "No new build commands and no new or changed tools since the installed version."
+                        : "Items marked new or changed below differ from the installed version. Read those first."}
+                      {changes.removed_tools.length > 0 && (
+                        <> Removed tools: {changes.removed_tools.join(", ")}.</>
+                      )}
+                    </div>
+                  )}
+                  {changes && changes.revoked_trust.length > 0 && (
+                    <div className="install-alert is-warn" role="status">
+                      &ldquo;Always allow&rdquo; will be turned off for{" "}
+                      {changes.revoked_trust.join(", ")} because{" "}
+                      {changes.revoked_trust.length === 1 ? "its command changed or it was removed" : "their commands changed or they were removed"}
+                      . {changes.revoked_trust.length === 1 ? "It" : "They"} will ask again before running.
+                    </div>
+                  )}
 
                   <InstallSection
                     label="Build"
@@ -240,9 +292,10 @@ function ModInstallDialog({ state, profiles, onClose, onConfirm, onRetry }: Dial
                       <span className="install-none">none</span>
                     ) : (
                       preview.build_steps.map((cmd) => (
-                        <code key={cmd} className="install-cmd">
-                          {cmd}
-                        </code>
+                        <div key={cmd} className="install-tool">
+                          <code className="install-cmd">{cmd}</code>
+                          {isNewStep(cmd) && <span className="pill is-warn">new</span>}
+                        </div>
                       ))
                     )}
                   </InstallSection>
@@ -270,6 +323,9 @@ function ModInstallDialog({ state, profiles, onClose, onConfirm, onRetry }: Dial
                         <div key={t.name} className="install-tool">
                           <span className="install-tool-name">{t.name}</span>
                           <code className="install-cmd">{t.command}</code>
+                          {toolChange(t.name) && (
+                            <span className="pill is-warn">{toolChange(t.name)}</span>
+                          )}
                         </div>
                       ))
                     )}
@@ -277,7 +333,10 @@ function ModInstallDialog({ state, profiles, onClose, onConfirm, onRetry }: Dial
 
                   <InstallSection label="UI panel">
                     {preview.panel_title ? (
-                      <span>{preview.panel_title} (sandboxed)</span>
+                      <span>
+                        {preview.panel_title} (isolated: no network access, no access to the rest of
+                        omegaZ&apos;s page)
+                      </span>
                     ) : (
                       <span className="install-none">none</span>
                     )}

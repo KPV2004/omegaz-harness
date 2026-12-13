@@ -9379,7 +9379,8 @@ button.kb-chip-project:hover {
   color: var(--status-ok-text);
 }
 
-.cw-status-pill.is-needs_approval {
+.cw-status-pill.is-needs_approval,
+.cw-status-pill.is-waiting {
   border-color: var(--status-warn-border);
   background-color: var(--status-warn-bg);
   color: var(--status-warn-text);
@@ -9413,7 +9414,8 @@ button.kb-chip-project:hover {
   background-color: var(--status-ok);
 }
 
-.cw-status-dot.is-needs_approval {
+.cw-status-dot.is-needs_approval,
+.cw-status-dot.is-waiting {
   background-color: var(--status-warn);
 }
 
@@ -11316,6 +11318,7 @@ button.kb-chip-project:hover {
   transition: width 0.4s ease;
 }
 .cw-progress.is-failed > span { background: var(--status-err); }
+.cw-progress.is-waiting > span { background: var(--status-warn); }
 .cw-progress.is-review > span,
 .cw-progress.is-done > span { background: var(--status-ok); }
 
@@ -12134,3 +12137,189 @@ button.kb-chip-project:hover {
 .pu-limit-missing li { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-muted); }
 .pu-limit-missing strong { font-weight: 500; color: var(--text-secondary); }
 .pu-limits { margin-bottom: 6px; }
+
+/* ---------- Accessibility preferences (OS-level) ----------
+   Motion: everything decorative stops (pulses, bounces, shimmer, cursor blink, modal
+   entrances). Rotating spinners keep turning, slowly, because they are the only sign
+   that an agent is still working.
+   Transparency / contrast: glass and background images trade legibility for looks, so
+   "Reduce transparency" or "Increase contrast" turns every surface opaque. !important
+   is needed to beat the inline custom properties that applyTheme() sets on :root. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .is-spinning,
+  .thinking-spinner,
+  .activity-spinner,
+  .cw-spinner {
+    animation-duration: 2.4s !important;
+    animation-iteration-count: infinite !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root {
+    --glass-blur: 0px !important;
+    --glass-app: var(--bg-app) !important;
+    --glass-sidebar: var(--bg-sidebar) !important;
+    --glass-surface: var(--bg-surface) !important;
+    --glass-input: var(--bg-input) !important;
+    --bg-overlay-opacity: 1 !important;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --text-muted: var(--text-secondary) !important;
+    --border-subtle: var(--border-default) !important;
+  }
+}
+
+/* "Always allow" scope, visible without hovering; card takes focus (not the Allow button) */
+.perm-scope { margin: -2px 0 0; font-size: 11.5px; line-height: 1.45; color: var(--text-muted); }
+.perm-card:focus { outline: none; }
+.perm-card:focus-visible { outline: 2px solid var(--status-warn-border); outline-offset: 2px; }
+
+/* Settings: "close and lose unsaved changes?" bar under the modal header */
+.settings-close-confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--status-warn-border);
+  background: var(--status-warn-bg);
+  color: var(--status-warn-text);
+  font-size: 12.5px;
+}
+.settings-close-confirm > span { margin-right: auto; }
+.settings-modal:focus { outline: none; }
+
+/* ---------- Settings: appearance / profiles / general additions ---------- */
+.ap-pair { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.ap-pair .settings-field { min-width: 150px; }
+.ap-contrast {
+  margin: 0 0 10px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+.ap-contrast.is-warn { color: var(--status-warn-text); }
+.theme-color-error {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--status-err-text);
+}
+.sp-privacy-note {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+.sp-profile-remove { color: var(--text-muted); }
+.sp-profile-remove:hover:not(:disabled) { color: var(--status-err-text); }
+.sp-add-profile {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+.sp-add-profile .settings-field { flex: 1 1 220px; }
+.sp-add-profile > span { flex-basis: 100%; }
+.gn-shortcuts,
+.gn-about { margin: 0; display: flex; flex-direction: column; }
+.gn-shortcut,
+.gn-about > div {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 9px 0;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 13px;
+}
+.gn-shortcut dt,
+.gn-about dt { flex: 0 0 140px; color: var(--text-secondary); }
+.gn-shortcut dd,
+.gn-about dd { margin: 0; color: var(--text-primary); min-width: 0; overflow-wrap: anywhere; }
+.gn-shortcut kbd {
+  display: inline-block;
+  padding: 1px 7px;
+  border: 1px solid var(--border-default);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  color: var(--text-primary);
+}
+
+/* ---------- Mods page ---------- */
+.pill.is-warn {
+  color: var(--status-warn-text);
+  background-color: var(--status-warn-bg);
+  border-color: var(--status-warn-border);
+}
+.mods-panel { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.mods-empty p { margin: 0 0 12px; }
+.managed-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.managed-toolbar .card-desc { margin: 0; flex: 1 1 280px; }
+.managed-row { flex-wrap: wrap; }
+.managed-row.is-stacked { flex-wrap: wrap; }
+.managed-row.is-stacked .managed-tools { flex: 1 1 0; min-width: 0; }
+/* a note under a labelled row lines up with the row's content, not its label */
+.managed-note {
+  flex-basis: 100%;
+  margin: 0 0 0 76px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+.managed-ask { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.profile-chip-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 4px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+.managed-details {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 10px;
+}
+.managed-details > summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.managed-details[open] > summary { margin-bottom: 8px; }
+.managed-details .managed-label { display: block; width: auto; margin: 8px 0 4px; }
+.mods-builtin-git {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 10px 14px;
+}
+.mods-builtin-git > summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.mods-builtin-git[open] > summary { margin-bottom: 8px; }
+@media (max-width: 640px) {
+  .managed-note { margin-left: 0; }
+}

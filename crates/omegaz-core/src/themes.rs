@@ -66,6 +66,12 @@ const DEFAULT_FONT_SANS: &str =
     "-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif";
 const DEFAULT_FONT_MONO: &str = "'JetBrains Mono', 'SF Mono', Menlo, Monaco, Consolas, monospace";
 
+/// IDs of the built-in themes. Saving over one of these is avoided in the UI (it saves a
+/// copy instead), and deleting its file resets it to the shipped version.
+pub fn builtin_theme_ids() -> Vec<String> {
+    builtin_themes().into_iter().map(|t| t.id).collect()
+}
+
 /// Returns the 6 built-in starter themes.
 pub fn builtin_themes() -> Vec<ThemeDefinition> {
     vec![
@@ -82,7 +88,7 @@ pub fn builtin_themes() -> Vec<ThemeDefinition> {
                 bg_hover: "#252930".to_string(),
                 text_primary: "#f3f4f6".to_string(),
                 text_secondary: "#b4bac4".to_string(),
-                text_muted: "#7d8590".to_string(),
+                text_muted: "#89909a".to_string(),
                 border_subtle: "rgba(255, 255, 255, 0.07)".to_string(),
                 border_default: "rgba(255, 255, 255, 0.14)".to_string(),
                 accent: "#60a5fa".to_string(),
@@ -112,10 +118,10 @@ pub fn builtin_themes() -> Vec<ThemeDefinition> {
                 bg_hover: "#e8e5dc".to_string(),
                 text_primary: "#1c1b18".to_string(),
                 text_secondary: "#4e4b45".to_string(),
-                text_muted: "#7a756c".to_string(),
+                text_muted: "#6a665e".to_string(),
                 border_subtle: "rgba(28, 27, 24, 0.08)".to_string(),
                 border_default: "rgba(28, 27, 24, 0.16)".to_string(),
-                accent: "#2563eb".to_string(),
+                accent: "#245dda".to_string(),
                 accent_soft: "rgba(37, 99, 235, 0.10)".to_string(),
                 accent_border: "rgba(37, 99, 235, 0.30)".to_string(),
                 radius_sm: "6px".to_string(),
@@ -142,7 +148,7 @@ pub fn builtin_themes() -> Vec<ThemeDefinition> {
                 bg_hover: "#1f2940".to_string(),
                 text_primary: "#eef2ff".to_string(),
                 text_secondary: "#b4bed6".to_string(),
-                text_muted: "#7c88a6".to_string(),
+                text_muted: "#8590ad".to_string(),
                 border_subtle: "rgba(129, 140, 248, 0.10)".to_string(),
                 border_default: "rgba(129, 140, 248, 0.22)".to_string(),
                 accent: "#818cf8".to_string(),
@@ -172,7 +178,7 @@ pub fn builtin_themes() -> Vec<ThemeDefinition> {
                 bg_hover: "#222f2a".to_string(),
                 text_primary: "#edf5f1".to_string(),
                 text_secondary: "#b2c7be".to_string(),
-                text_muted: "#7a9489".to_string(),
+                text_muted: "#80998e".to_string(),
                 border_subtle: "rgba(110, 231, 183, 0.09)".to_string(),
                 border_default: "rgba(110, 231, 183, 0.20)".to_string(),
                 accent: "#5eead4".to_string(),
@@ -202,7 +208,7 @@ pub fn builtin_themes() -> Vec<ThemeDefinition> {
                 bg_hover: "#2e2722".to_string(),
                 text_primary: "#f5efe9".to_string(),
                 text_secondary: "#c9bcb0".to_string(),
-                text_muted: "#948477".to_string(),
+                text_muted: "#9c8d80".to_string(),
                 border_subtle: "rgba(226, 135, 101, 0.10)".to_string(),
                 border_default: "rgba(226, 135, 101, 0.22)".to_string(),
                 accent: "#e28765".to_string(),

@@ -842,14 +842,24 @@ export function CoworkView({
   const totalStepsCount = activeTask?.plan.length ?? 0;
   const nextRunnableIdx = activeTask ? findNextRunnableStepIndex(activeTask) : -1;
 
+  // A run blocked on a permission prompt is not "running": someone who looks away and
+  // comes back must see that the task is waiting on them.
+  const isWaitingForUser =
+    isExecuting && livePrompts.some((p) => p.state === "pending" || p.state === "sending");
+
   const activeStatusKey = activeTask
-    ? isExecuting
-      ? "running"
-      : activeTask.status
+    ? isWaitingForUser
+      ? "waiting"
+      : isExecuting
+        ? "running"
+        : activeTask.status
     : "idle";
 
   const activeStatusLabel = (() => {
     if (!activeTask) return "";
+    if (isWaitingForUser) {
+      return `Waiting for you · ${completedStepsCount}/${totalStepsCount}`;
+    }
     if (isExecuting || activeTask.status === "running") {
       return `Running · ${completedStepsCount}/${totalStepsCount}`;
     }

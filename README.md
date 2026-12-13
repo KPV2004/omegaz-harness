@@ -26,7 +26,7 @@ Agent CLIs are powerful, but each one has its own login, its own config, its own
 - **One place to talk to every agent.** Switch between Claude Code, Antigravity (`agy`), Gemini CLI, OpenCode, Ollama, and the Anthropic / OpenAI / Gemini APIs per message or per profile.
 - **You approve what they do.** File writes and shell commands show up as an Allow / Deny card with a diff or the exact command, for *every* CLI agent (Claude Code's stdio permission protocol, and the [Agent Client Protocol](https://agentclientprotocol.com) for the others).
 - **Nothing reaches your project unreviewed.** Cowork tasks run in a sandbox copy; you review the changeset file by file and apply what you want.
-- **Profiles keep worlds apart.** `company`, `personal`, `study`: each has its own agent, model, knowledge base and privacy level. Strict profiles only talk to the providers you allow, and secrets are redacted before anything leaves your machine.
+- **Profiles keep worlds apart.** `company`, `personal`, `study` (or your own): each has its own agent, model, knowledge base and privacy level. Strict profiles only talk to the providers you allow, and API keys, tokens and passwords you type are redacted before anything leaves your machine.
 
 ## Features
 
@@ -34,14 +34,19 @@ Agent CLIs are powerful, but each one has its own login, its own config, its own
 - Streams answers with a live **activity log**: which file the agent reads, which command it runs, what failed and why.
 - **Workspace folder** per profile; agents run inside it, and proposed diffs get an **Apply / Undo** button (`git apply`, all-or-nothing).
 - `@` mentions for mods and files, `/` commands, **Knowledge** toggle for retrieval from your notes.
+- **Esc** stops a running answer, like the Stop button.
+
+### Allow / Deny, safely
+- A permission card never steals a plain Enter: it doesn't take focus while you are typing, and **⌘Enter** (Ctrl+Enter) allows, **Esc** denies.
+- **Always allow** says exactly what it will remember before you click, for example `"npm test" with any arguments, in profile "company"`. Rules are listed and removable in Settings → Permissions.
 
 <p align="center"><img src="docs/screenshots/chat.png" width="760" alt="Chat with activity log" /></p>
 
 ### Cowork: hand off a multi-step task
 1. **Brief** – describe the goal, pick the folder, agent and rules (or start from a template for coding, data/SQL, research or learning).
 2. **Plan** – the agent proposes steps; edit, reorder or add steps before starting.
-3. **Work** – steps run in the **background** (switch pages, it keeps going) inside a **sandbox copy** of your project. Steer it mid-way, pause or stop at any time. A system notification tells you when it needs you.
-4. **Review** – every changed file as a diff: **Apply** or **Discard** one by one. If you edited a file meanwhile, omegaZ reports a conflict instead of overwriting it.
+3. **Work** – steps run in the **background** (switch pages, it keeps going) inside a **sandbox copy** of your project. Steer it mid-way, pause or stop at any time. The status shows **Waiting for you** while a permission prompt is open, and a system notification tells you when it needs you (can be turned off in Settings → General).
+4. **Review** – every changed file as a diff: **Apply** or **Discard** one by one (a discard can be undone for a few seconds). If you edited a file meanwhile, omegaZ reports a conflict instead of overwriting it.
 
 | Plan | Review |
 |---|---|
@@ -53,8 +58,11 @@ Agent CLIs are powerful, but each one has its own login, its own config, its own
 - Wiki pages with `[[wikilinks]]`, backlinks and project scopes; "Ask AI about this page".
 
 ### Mods & marketplace
-- A mod is a folder with `omegaz-mod.toml`: a system prompt, knowledge files and tools (argv commands).
-- Install from GitHub (`owner/repo[/subdir][@ref]`), discover mods by the `omegaz-mod` topic, pinned to a commit. Tools from GitHub mods always ask before running until you trust them.
+- A mod is a folder with `omegaz-mod.toml`: a system prompt, knowledge files, tools (argv commands) and optionally a UI panel.
+- Install from GitHub (`owner/repo[/subdir][@ref]`), discover mods by the `omegaz-mod` topic, pinned to a commit, or **Link a folder** on your computer.
+- Before installing you see the build commands (they run as soon as you confirm), the tools, and a link to the source. **Updates** mark build steps and tools that are new or changed, link to the GitHub compare view, and say which "Always allow" grants are dropped.
+- Tools from GitHub mods always ask before running until you trust them, and trust is dropped when an update changes a tool's command. Linked mods follow their manifest, and you can force any tool to **Ask first**.
+- Mod UI panels run isolated: a sandboxed frame with its own Content Security Policy (inline code only, no network).
 
 ### Data / SQL, research, learning
 - Read-only SQL with two guards: an AST check (`sqlparser`) that rejects writes and multi-statements, and a read-only SQLite connection. Schema introspection is fed to the model.
@@ -66,8 +74,15 @@ Turns, tokens (in / out / cached), latency and estimated API cost, by provider a
 
 <p align="center"><img src="docs/screenshots/usage.png" width="700" alt="Usage by provider" /></p>
 
+### Settings, themes & accessibility
+- **Appearance**: built-in and custom themes (TOML) with accent, wallpaper and glass. **Match system appearance** switches between a light and a dark theme with the OS. **Interface size** from 90% to 150%.
+- Editing a built-in theme saves a copy; **Reset to default** brings a built-in back. Accent presets meet WCAG AA contrast in both light and dark themes, and the editor shows the contrast of any custom accent.
+- Follows OS settings: **Reduce motion** stops decorative animation, **Reduce transparency** / **Increase contrast** make glass panels solid.
+- **Profiles**: add and remove them in Settings. Closing Settings with unsaved changes asks first.
+- **General**: notifications, the keyboard shortcut list, version and data folder.
+
 ### And
-Quick Ask (⌘K, global ⌘⇧Space), side-by-side **Compare** across providers, declarative **themes** (TOML) with a glass mode, a collapsible sidebar, and an "Always allow" rule list per profile.
+Quick Ask (⌘K, global ⌘⇧Space), side-by-side **Compare** across providers, a collapsible sidebar (⌘B). Opened from Finder or the Dock, the app still finds agent CLIs installed with Homebrew, npm and similar, because it takes `PATH` from your login shell.
 
 ## Architecture
 
@@ -157,11 +172,12 @@ cd apps/desktop && npm run build            # typecheck + bundle the UI
 - **Release** (`.github/workflows/release.yml`) on a `v*` tag: builds the desktop app for macOS (universal), Linux and Windows with `tauri-action`, plus the `omegaz` CLI, and attaches everything to a draft GitHub release.
 
 ```bash
-git tag v0.1.0 && git push origin v0.1.0
+git tag vX.Y.Z && git push origin vX.Y.Z    # then publish the draft release
 ```
 
 ## Privacy & safety notes
-- Profiles marked **strict** can only use the providers you list; secrets (API keys, tokens) are redacted from prompts before they are sent.
+- Profiles marked **strict** can only use the providers you list. With none chosen, a default list applies: Ollama and the CLI agents.
+- API keys, tokens and passwords you type (chat messages, Cowork goals, rules, guidance and plan steps) are replaced with a placeholder before they are sent, in every profile. Files an agent opens by itself are not filtered.
 - CLI agents run with your local credentials, in the folder you choose. File writes and commands ask first; "Always allow" rules are scoped per profile (shell commands by their first two words, never for chained commands) and can be removed in Settings → Permissions.
 - Cowork sandboxes live in `~/.omegaz/cowork/sandboxes/` and are deleted when you finish a task.
 

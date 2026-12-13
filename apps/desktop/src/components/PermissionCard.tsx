@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { PermissionAnswer, PermissionPrompt } from "../types";
 import { Icon } from "./Icon";
 
@@ -55,6 +55,15 @@ function clip(text: string): { text: string; more: number } {
 }
 
 /** The concrete change: new file content, an old → new edit, or the command line */
+const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+const ALLOW_KEY_LABEL = IS_MAC ? "⌘Enter" : "Ctrl+Enter";
+
+/** True while the person is typing somewhere; the card must not take focus from them. */
+function isTypingTarget(el: Element | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  return el.isContentEditable || el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && (el as HTMLInputElement).type !== "button");
+}
+
 function Preview({ prompt }: { prompt: PermissionPrompt }) {
   const input = prompt.input;
   const body = useMemo(() => {
@@ -137,6 +146,17 @@ export function PermissionCard({
   workspace: string | null;
   onAnswer: (answer: PermissionAnswer) => void;
 }) {
+  const cardRef = useRef<HTMLDivElement>(null);
+  const isOpen = prompt.state === "pending" || prompt.state === "sending";
+
+  // Focus goes to the card, never to Allow: a plain Enter (meant for the composer or the
+  // guidance box) must not approve a command. If the person is typing, leave focus alone.
+  useEffect(() => {
+    if (!isOpen) return;
+    if (isTypingTarget(document.activeElement)) return;
+    cardRef.current?.focus({ preventScroll: true });
+  }, []); // only when the card first appears
+
   const target = shortenPath(prompt.detail, workspace);
   // a command is shown in full in the preview; don't repeat it in the header
   const headerTarget = str(prompt.input, "command") ? null : target;
@@ -170,14 +190,19 @@ export function PermissionCard({
   const sending = prompt.state === "sending";
   return (
     <div
+      ref={cardRef}
       className="perm-card"
       role="alertdialog"
+      tabIndex={-1}
       aria-labelledby={`perm-${prompt.id}-title`}
       onKeyDown={(e) => {
         if (sending) return;
         if (e.key === "Escape") {
           e.preventDefault();
           onAnswer("deny");
+        } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+          e.preventDefault();
+          onAnswer("allow");
         }
       }}
     >
@@ -203,7 +228,9 @@ export function PermissionCard({
       <Preview prompt={prompt} />
 
       <div className="perm-actions">
-        <span className="perm-hint">Waiting for you · Esc to deny</span>
+        <span className="perm-hint">
+          Waiting for you · {ALLOW_KEY_LABEL} to allow · Esc to deny
+        </span>
         <button type="button" className="btn" disabled={sending} onClick={() => onAnswer("deny")}>
           Deny
         </button>
@@ -213,7 +240,7 @@ export function PermissionCard({
             className="btn"
             disabled={sending}
             onClick={() => onAnswer("always")}
-            title="Remember for this profile (Settings → Permissions to undo)"
+            aria-describedby={prompt.alwaysScope ? `perm-${prompt.id}-scope` : undefined}
           >
             {prompt.alwaysLabel}
           </button>
@@ -222,12 +249,17 @@ export function PermissionCard({
           type="button"
           className="btn btn-primary"
           disabled={sending}
-          autoFocus
+          aria-keyshortcuts={IS_MAC ? "Meta+Enter" : "Control+Enter"}
           onClick={() => onAnswer("allow")}
         >
           <Icon name="check" size={13} /> {sending ? "Sending…" : "Allow"}
         </button>
       </div>
+      {prompt.alwaysLabel && prompt.alwaysScope && (
+        <p className="perm-scope" id={`perm-${prompt.id}-scope`}>
+          {prompt.alwaysScope} Undo in Settings → Permissions.
+        </p>
+      )}
     </div>
   );
 }

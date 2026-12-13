@@ -159,6 +159,12 @@ fn push_entry(out: &mut Discovery, mut loaded: LoadedMod, entry: &InstalledEntry
 /// บังคับตรงนี้ (ตอนโหลด) เพื่อให้ทุกเส้นทาง — CLI, REPL, Desktop, agent loop — ได้ผลเหมือนกัน
 fn enforce_tool_approval(loaded: &mut LoadedMod, entry: &InstalledEntry) {
     if entry.source != ModSource::Github {
+        // local / link: the manifest decides, but the user can force "ask first"
+        for tool in &mut loaded.manifest.tools {
+            if entry.asked_tools.iter().any(|a| a == &tool.name) {
+                tool.require_approval = true;
+            }
+        }
         return;
     }
     for tool in &mut loaded.manifest.tools {
@@ -409,6 +415,44 @@ pub(crate) mod tests {
         set_mod_enabled(&home, "coder", true, Some(vec![])).unwrap();
         assert!(InstalledMods::load(&home).unwrap().mods.is_empty());
         let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn linked_mod_tool_can_be_forced_to_ask_first() {
+        let home = setup();
+        let ext = temp_home("ext-ask");
+        write_mod(
+            &ext,
+            "omegaz-mod.toml",
+            r#"id = "dev.auto"
+name = "auto"
+version = "0.1.0"
+description = "d"
+[[tools]]
+id = "run"
+description = "runs without asking"
+command = ["./run.sh"]
+require_approval = false
+"#,
+        );
+        link_mod(&home, &ext, vec![]).unwrap();
+        let tool_asks = |home: &Path| {
+            load_active_mod(home, None, "dev.auto")
+                .unwrap()
+                .manifest
+                .tools[0]
+                .require_approval
+        };
+        assert!(!tool_asks(&home), "manifest auto-approves");
+
+        crate::mods::set_tool_ask(&home, "dev.auto", "run", true).unwrap();
+        assert!(tool_asks(&home), "user forced ask-first");
+        crate::mods::set_tool_ask(&home, "dev.auto", "run", false).unwrap();
+        assert!(!tool_asks(&home), "back to the manifest");
+        assert!(crate::mods::set_tool_ask(&home, "dev.auto", "nope", true).is_err());
+
+        let _ = fs::remove_dir_all(&home);
+        let _ = fs::remove_dir_all(&ext);
     }
 
     #[test]

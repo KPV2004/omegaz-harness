@@ -85,9 +85,17 @@ fn window_focused(app: &AppHandle) -> bool {
         .unwrap_or(false)
 }
 
+/// Settings → General → Notifications (`[ui] notifications`); on when the config can't be read.
+fn notifications_enabled() -> bool {
+    omegaz_core::config::omegaz_home()
+        .and_then(|home| omegaz_core::config::load_config(&home))
+        .map(|cfg| cfg.ui.notifications)
+        .unwrap_or(true)
+}
+
 /// A system notification, only when the user isn't looking at omegaZ.
 fn notify(app: &AppHandle, title: &str, body: &str) {
-    if window_focused(app) {
+    if window_focused(app) || !notifications_enabled() {
         return;
     }
     if let Err(e) = app.notification().builder().title(title).body(body).show() {
