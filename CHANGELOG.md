@@ -2,6 +2,21 @@
 
 All notable changes to omegaZ. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.5.1] - 2026-12-13
+
+### Added
+- **Auto-maintained `knowledge/index.md`**: automatically generated and updated on create, edit, delete, import, sync, and Deep Research Save to Knowledge (preserving custom user-authored `index.md` files).
+- **Semantic embeddings in `omegaz rag-index`**: matches the desktop app's sync pipeline and reports whether hybrid semantic search or keyword-only mode is active.
+
+### Changed
+- **Knowledge page redesign**: centered 900px opaque reader column, modal New Wiki Page dialog, dynamic Connections panel (shown only when links/backlinks/sources exist), file-type icons, relative timestamps, and Ask AI moved to the page header.
+- **Compact Model Picker pills**: strips long OpenCode router/provider prefixes on the trigger button (keeping full IDs in tooltips and the menu) and truncates cleanly with ellipsis without clipping the chevron.
+- **Clarified permission UI & prompts**: `PermissionCard` labels auto-allowed items as `auto-allowed` instead of always saying `saved rule`, and the Cowork sandbox system prompt now matches the selected permission level (`ReadOnly` / `Ask` / `Half` / `Full`).
+
+### Fixed
+- **All 9 confirmation dialogs on macOS**: replaced `window.confirm()` (which silently returned `false` in Tauri WKWebView) with an in-app `ConfirmDialog` portaled to `document.body` above floating menus, fixing Knowledge Delete, Cowork Full permission selection, Discard all / Overwrite / Finish, Reset theme, Delete profile, Uninstall mod, and unsaved editor tab close.
+- **OpenCode ACP permission defaults**: tightened `OPENCODE_CONFIG_CONTENT` to default-ask (`"*": "ask"`) for non-read tools while keeping read-only tools (`read`, `grep`, `glob`, `list`) allowed.
+
 ## [0.5.0] - 2026-12-13
 
 ### Added
