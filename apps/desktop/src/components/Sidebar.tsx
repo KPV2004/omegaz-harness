@@ -17,6 +17,7 @@ import { Icon } from "./Icon";
 import { ProviderIcon } from "./ProviderPicker";
 import { useFloatingMenu } from "./useFloatingMenu";
 import appIcon from "../assets/app-icon.svg";
+import { MOD_KEY, MOD_SHIFT } from "../platform";
 
 const PROVIDER_LABELS: Record<string, string> = {
   "agy-cli": "Antigravity",
@@ -248,7 +249,7 @@ export function Sidebar({
             onClick={onToggleCollapsed}
             aria-label="Expand sidebar"
             aria-expanded={false}
-            data-tip="Expand sidebar (⌘B)"
+            data-tip={`Expand sidebar (${MOD_KEY}B)`}
           >
             <img
               className="brand-icon sidebar-rail-logo"
@@ -298,7 +299,7 @@ export function Sidebar({
                 onClick={onToggleCollapsed}
                 aria-label="Collapse sidebar"
                 aria-expanded={true}
-                title="Collapse sidebar (⌘B)"
+                title={`Collapse sidebar (${MOD_KEY}B)`}
               >
                 <Icon name="panel-left" size={15} />
               </button>
@@ -383,8 +384,8 @@ export function Sidebar({
           className="sidebar-quick-ask-btn"
           onClick={onOpenQuickAsk}
           aria-label="Quick Ask"
-          title={collapsed ? undefined : "Open Quick Ask popup (⌘K or global ⌘⇧Space)"}
-          data-tip={collapsed ? "Quick Ask (⌘K)" : undefined}
+          title={collapsed ? undefined : `Open Quick Ask popup (${MOD_KEY}K or global ${MOD_SHIFT}Space)`}
+          data-tip={collapsed ? `Quick Ask (${MOD_KEY}K)` : undefined}
         >
           <span className="sidebar-quick-ask-left">
             <svg
@@ -403,7 +404,7 @@ export function Sidebar({
             </svg>
             <span className="sidebar-quick-ask-label">Quick Ask</span>
           </span>
-          <kbd className="kbd-hint">⌘K</kbd>
+          <kbd className="kbd-hint">{MOD_KEY}K</kbd>
         </button>
       </div>
 
@@ -1002,8 +1003,8 @@ export function Sidebar({
           className={`sidebar-settings-btn ${isSettingsOpen ? "is-active" : ""}`}
           onClick={onOpenSettings}
           aria-label="Settings"
-          title={collapsed ? undefined : `Settings (⌘,)${activeThemeName ? ` · theme: ${activeThemeName}` : ""}`}
-          data-tip={collapsed ? "Settings (⌘,)" : undefined}
+          title={collapsed ? undefined : `Settings (${MOD_KEY},)${activeThemeName ? ` · theme: ${activeThemeName}` : ""}`}
+          data-tip={collapsed ? `Settings (${MOD_KEY},)` : undefined}
         >
           <span className="sidebar-settings-left">
             <svg

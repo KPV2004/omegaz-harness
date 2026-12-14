@@ -3,7 +3,6 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Deserializer, Serialize};
-use tokio::process::Command;
 use tokio::time::timeout;
 
 use crate::dev_tools;
@@ -138,7 +137,7 @@ impl ToolRegistry {
             return dev_tools::run_builtin(&call.name, &call.input, root).await;
         }
 
-        let mut cmd = Command::new(&spec.command);
+        let mut cmd = crate::platform::tokio_command(&spec.command);
         cmd.args(&spec.args);
         if !call.input.is_empty() {
             cmd.env("OMEGAZ_TOOL_INPUT", &call.input);

@@ -8,6 +8,7 @@ pub mod llm;
 pub mod mods;
 pub mod observability;
 pub mod patch;
+pub mod platform;
 pub mod privacy;
 pub mod rag;
 pub mod research;

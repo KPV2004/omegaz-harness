@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { compareProviders, formatIpcError } from "../ipc";
+import { MOD_KEY } from "../platform";
 import type {
   ApiProviderStatusDto,
   CompareResultDto,
@@ -319,13 +320,13 @@ export function CompareView({
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             onKeyDown={handlePromptKeyDown}
-            placeholder="Type a single prompt to send to all selected providers… (⌘↵ to compare)"
+            placeholder={`Type a single prompt to send to all selected providers… (${MOD_KEY}↵ to compare)`}
             disabled={!isTauri || isComparing}
           />
           <div className="compare-actions">
             <span className="compare-shortcut-hint">
               {selectedIds.length >= MIN_COMPARE_PROVIDERS
-                ? `Comparing ${selectedIds.length} providers · ⌘↵ to run`
+                ? `Comparing ${selectedIds.length} providers · ${MOD_KEY}↵ to run`
                 : `Pick ${MIN_COMPARE_PROVIDERS}–${MAX_COMPARE_PROVIDERS} providers to start`}
             </span>
             <div className="compare-action-btns">

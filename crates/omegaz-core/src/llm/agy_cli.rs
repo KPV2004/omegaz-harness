@@ -43,7 +43,7 @@ impl AgyCliProvider {
     /// `agy --print` in stream-json mode so tool calls show up live in the UI
     fn command(&self, system_prompt: &str, messages: &[Message]) -> Command {
         let prompt = format_cli_prompt(system_prompt, messages);
-        let mut cmd = Command::new("agy");
+        let mut cmd = crate::platform::tokio_command("agy");
         cmd.arg("--disable-slash-commands")
             .arg("--output-format")
             .arg("stream-json");
@@ -63,7 +63,7 @@ impl AgyCliProvider {
     /// The same agent over the Agent Client Protocol (asks permission instead of
     /// auto-denying)
     fn acp_command(&self) -> AcpCommand {
-        let mut cmd = Command::new("agy");
+        let mut cmd = crate::platform::tokio_command("agy");
         cmd.arg("acp");
         AcpCommand {
             label: "agy",

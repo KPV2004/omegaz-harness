@@ -44,7 +44,7 @@ impl ClaudeCodeProvider {
     /// and permission prompts come back to us instead of being auto-denied.
     fn command(&self, system_prompt: &str, messages: &[Message]) -> Command {
         let prompt = format_messages_only(messages);
-        let mut cmd = Command::new("claude");
+        let mut cmd = crate::platform::tokio_command("claude");
         cmd.arg("--print")
             .arg("--output-format")
             .arg("stream-json")

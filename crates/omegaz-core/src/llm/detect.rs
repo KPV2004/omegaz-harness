@@ -6,6 +6,8 @@ use tokio::process::Command;
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
+use crate::platform;
+
 /// ข้อมูลสเปกของ Provider CLI ที่ omegaZ รู้จัก (เก็บเป็น static slice ไม่ allocate heap)
 #[derive(Debug, Clone, Copy)]
 pub struct CliProviderSpec {
@@ -73,37 +75,9 @@ pub struct DetectedCliProvider {
     pub wired_in_omegaz: bool,
 }
 
-/// ค้นหาไฟล์ executable ใน PATH โดยไม่ต้องพึ่งคำสั่ง `which` ภายนอก
+/// ค้นหาไฟล์ executable ใน PATH และโฟลเดอร์ติดตั้งมาตรฐาน โดยไม่ต้องพึ่งคำสั่ง `which` ภายนอก
 pub fn find_in_path(binary: &str) -> Option<PathBuf> {
-    let path_var = std::env::var_os("PATH")?;
-
-    for dir in std::env::split_paths(&path_var) {
-        let candidate = dir.join(binary);
-        if is_executable_file(&candidate) {
-            return Some(candidate);
-        }
-    }
-
-    None
-}
-
-fn is_executable_file(path: &std::path::Path) -> bool {
-    let Ok(meta) = std::fs::metadata(path) else {
-        return false;
-    };
-    if !meta.is_file() {
-        return false;
-    }
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        meta.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
+    platform::find_binary(binary)
 }
 
 /// ดึงบรรทัด version ที่สะอาดที่สุดจาก stdout/stderr
@@ -120,10 +94,12 @@ fn extract_version_line(stdout: &str, stderr: &str) -> Option<String> {
 }
 
 async fn probe_single(spec: CliProviderSpec) -> DetectedCliProvider {
-    let path = find_in_path(spec.binary);
+    let path = platform::find_binary(spec.binary);
 
-    let version = if let Some(ref bin_path) = path {
-        let fut = Command::new(bin_path).args(spec.version_args).output();
+    let version = if path.is_some() {
+        let mut cmd = Command::from(platform::std_command(spec.binary));
+        cmd.args(spec.version_args).kill_on_drop(true);
+        let fut = cmd.output();
         match timeout(Duration::from_secs(3), fut).await {
             Ok(Ok(output)) => {
                 let stdout = String::from_utf8_lossy(&output.stdout);

@@ -195,6 +195,36 @@ fn always_scope(rule: &PermissionRule, profile: &str) -> String {
 /// Tools that only write files (no command execution).
 const EDIT_TOOLS: &[&str] = &["Write", "Edit", "MultiEdit", "NotebookEdit"];
 
+/// Check whether `target` is inside `root`, stripping any `\\?\` verbatim prefix and
+/// comparing case-insensitively on Windows.
+fn path_starts_with(target: &Path, root: &Path) -> bool {
+    path_starts_with_inner(target, root, cfg!(windows))
+}
+
+fn path_starts_with_inner(target: &Path, root: &Path, case_insensitive: bool) -> bool {
+    let target_clean = omegaz_core::platform::strip_verbatim(target.to_path_buf());
+    let root_clean = omegaz_core::platform::strip_verbatim(root.to_path_buf());
+    if !case_insensitive {
+        return target_clean.starts_with(&root_clean);
+    }
+    let is_unc = |p: &Path| p.to_string_lossy().starts_with(r"\\");
+    if is_unc(&target_clean) != is_unc(&root_clean) {
+        return false;
+    }
+    let norm = |p: &Path| -> Vec<String> {
+        p.to_string_lossy()
+            .split(['/', '\\'])
+            .filter(|s| !s.is_empty() && *s != ".")
+            .map(|s| s.to_ascii_lowercase())
+            .collect()
+    };
+    let target_parts = norm(&target_clean);
+    let root_parts = norm(&root_clean);
+    !root_parts.is_empty()
+        && target_parts.len() >= root_parts.len()
+        && target_parts[..root_parts.len()] == root_parts[..]
+}
+
 /// A file-edit tool whose target is inside `root` (no `..` escapes).
 pub fn is_edit_inside(tool: &str, input: &Value, root: &Path) -> bool {
     if !EDIT_TOOLS.contains(&tool) {
@@ -207,7 +237,7 @@ pub fn is_edit_inside(tool: &str, input: &Value, root: &Path) -> bool {
     else {
         return false;
     };
-    let target = Path::new(raw);
+    let target = omegaz_core::platform::strip_verbatim(PathBuf::from(raw));
     if !target.is_absolute()
         || target
             .components()
@@ -215,8 +245,9 @@ pub fn is_edit_inside(tool: &str, input: &Value, root: &Path) -> bool {
     {
         return false;
     }
-    let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    target.starts_with(root) || target.starts_with(&canonical_root)
+    let canonical_root = omegaz_core::platform::canonicalize_clean(root)
+        .unwrap_or_else(|_| omegaz_core::platform::strip_verbatim(root.to_path_buf()));
+    path_starts_with(&target, root) || path_starts_with(&target, &canonical_root)
 }
 
 /// What a turn or Cowork step may do without asking (see [`PermissionLevel`]).
@@ -312,6 +343,32 @@ const RISKY_PROGRAMS: &[&str] = &[
     "eval",
     "exec",
     "source",
+    // Windows shells, privilege/registry/service/system/package/network tools
+    "powershell",
+    "pwsh",
+    "cmd",
+    "runas",
+    "reg",
+    "regedit",
+    "schtasks",
+    "sc",
+    "net",
+    "netsh",
+    "taskkill",
+    "wmic",
+    "icacls",
+    "takeown",
+    "format",
+    "diskpart",
+    "bcdedit",
+    "winget",
+    "choco",
+    "scoop",
+    "msiexec",
+    "iwr",
+    "irm",
+    "start-process",
+    "set-executionpolicy",
 ];
 
 /// `program subcommand` pairs that publish or reach outside the sandbox.
@@ -331,6 +388,19 @@ const RISKY_SUBCOMMANDS: &[(&str, &str)] = &[
     ("gh", "release"),
     ("gh", "repo"),
 ];
+
+/// True when `token` already looks like a Windows drive (`C:...`) or UNC (`\\...`) path,
+/// so `\` should be kept literally instead of acting as a POSIX escape character.
+fn is_windows_path_token(token: &str, next_is_backslash: bool) -> bool {
+    let bytes = token.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return true;
+    }
+    if token.starts_with(r"\\") {
+        return true;
+    }
+    next_is_backslash && (token.is_empty() || token == "\\")
+}
 
 /// Split a shell command into individual pipeline / chain segments (`|`, `||`, `&&`, `;`, `\n`)
 /// while respecting single and double quotes. Rejects redirects (`>`, `<`), background `&`,
@@ -354,11 +424,14 @@ fn split_full_segments(cmd: &str) -> Result<Vec<String>, &'static str> {
             continue;
         }
         if in_double {
-            if ch == '\\' && i + 1 < chars.len() {
-                current.push(ch);
-                current.push(chars[i + 1]);
-                i += 2;
-                continue;
+            if !cfg!(windows) && ch == '\\' && i + 1 < chars.len() {
+                let tail = current.rsplit([' ', '\t', '"']).next().unwrap_or("");
+                if !is_windows_path_token(tail, chars.get(i + 1) == Some(&'\\')) {
+                    current.push(ch);
+                    current.push(chars[i + 1]);
+                    i += 2;
+                    continue;
+                }
             }
             if ch == '`' || (ch == '$' && chars.get(i + 1) == Some(&'(')) {
                 return Err("uses command substitution");
@@ -373,10 +446,16 @@ fn split_full_segments(cmd: &str) -> Result<Vec<String>, &'static str> {
 
         // Outside quotes
         match ch {
-            '\\' if i + 1 < chars.len() => {
-                current.push(ch);
-                current.push(chars[i + 1]);
-                i += 2;
+            '\\' if !cfg!(windows) && i + 1 < chars.len() => {
+                let tail = current.rsplit([' ', '\t']).next().unwrap_or("");
+                if is_windows_path_token(tail, chars.get(i + 1) == Some(&'\\')) {
+                    current.push(ch);
+                    i += 1;
+                } else {
+                    current.push(ch);
+                    current.push(chars[i + 1]);
+                    i += 2;
+                }
             }
             '\'' => {
                 in_single = true;
@@ -460,7 +539,9 @@ fn split_shell_words(segment: &str) -> Vec<String> {
         }
         if in_double {
             if ch == '\\' {
-                if let Some(next) = chars.next() {
+                if cfg!(windows) || is_windows_path_token(&current, chars.peek() == Some(&'\\')) {
+                    current.push(ch);
+                } else if let Some(next) = chars.next() {
                     current.push(next);
                 }
             } else if ch == '"' {
@@ -472,7 +553,9 @@ fn split_shell_words(segment: &str) -> Vec<String> {
         }
         match ch {
             '\\' => {
-                if let Some(next) = chars.next() {
+                if cfg!(windows) || is_windows_path_token(&current, chars.peek() == Some(&'\\')) {
+                    current.push(ch);
+                } else if let Some(next) = chars.next() {
                     current.push(next);
                 }
             }
@@ -492,29 +575,112 @@ fn split_shell_words(segment: &str) -> Vec<String> {
     words
 }
 
-/// Check whether a single segment uses `$` or `~` outside single quotes.
+/// Check whether `rest` (starting right after `%`) begins a Windows `%VAR%` env-var reference.
+fn starts_windows_env_var(rest: &[char]) -> bool {
+    let Some(&first) = rest.first() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == '_') {
+        return false;
+    }
+    for &c in &rest[1..] {
+        if c == '%' {
+            return true;
+        }
+        if !(c.is_ascii_alphanumeric() || matches!(c, '_' | '(' | ')')) {
+            return false;
+        }
+    }
+    false
+}
+
+/// Check whether a single segment uses `$`, `~`, or Windows `%VAR%` outside single quotes.
 fn uses_unquoted_var_or_tilde(segment: &str) -> bool {
+    let chars: Vec<char> = segment.chars().collect();
     let mut in_single = false;
     let mut escaped = false;
-    for ch in segment.chars() {
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
         if escaped {
             escaped = false;
+            i += 1;
             continue;
         }
         if in_single {
             if ch == '\'' {
                 in_single = false;
             }
+            i += 1;
             continue;
         }
         match ch {
-            '\\' => escaped = true,
+            '\\' if !cfg!(windows) => escaped = true,
             '\'' => in_single = true,
             '$' | '~' => return true,
+            '%' if starts_windows_env_var(&chars[i + 1..]) => return true,
             _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Normalize a program token by stripping Unix/Windows directory prefixes, lowercasing,
+/// and stripping Windows executable extensions (`.exe`, `.cmd`, `.bat`, `.ps1`).
+fn normalize_program(raw: &str) -> String {
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw);
+    let lower = base.to_ascii_lowercase();
+    for ext in [".exe", ".cmd", ".bat", ".ps1"] {
+        if let Some(stem) = lower.strip_suffix(ext) {
+            return stem.to_string();
+        }
+    }
+    lower
+}
+
+fn is_broad_delete_target(target: &str) -> bool {
+    let trimmed = target.trim();
+    if matches!(trimmed, "." | "./" | ".\\" | "*" | "*.*" | "/" | "\\") {
+        return true;
+    }
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        let rest = &trimmed[2..];
+        if matches!(rest, "" | "\\" | "/" | "\\*" | "/*" | "\\*.*" | "/*.*") {
+            return true;
         }
     }
     false
+}
+
+fn is_win_cmd_switch(word: &str) -> bool {
+    if !word.starts_with('/') {
+        return false;
+    }
+    let lower = word.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "/s" | "/q" | "/f" | "/p" | "/a" | "/s/q" | "/q/s"
+    )
+}
+
+fn is_win_recursive_switch(word: &str) -> bool {
+    let lower = word.to_ascii_lowercase();
+    matches!(lower.as_str(), "/s" | "/s/q" | "/q/s")
+}
+
+fn is_ps_recurse_flag(word: &str) -> bool {
+    let lower = word.to_ascii_lowercase();
+    lower.starts_with('-') && lower.len() >= 2 && "-recurse".starts_with(&lower)
+}
+
+fn is_windows_drive_or_unc_path(arg: &str) -> bool {
+    let bytes = arg.as_bytes();
+    let is_drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    let is_unc = arg.starts_with(r"\\");
+    let is_win_rooted = cfg!(windows) && arg.starts_with('\\');
+    is_drive || is_unc || is_win_rooted
 }
 
 fn risky_segment_reason(segment: &str, sandbox: &Path, canonical_root: &Path) -> Option<String> {
@@ -525,37 +691,47 @@ fn risky_segment_reason(segment: &str, sandbox: &Path, canonical_root: &Path) ->
     if words.is_empty() {
         return Some("empty command".to_string());
     }
-    let program = words[0].rsplit('/').next().unwrap_or(words[0].as_str());
-    if RISKY_PROGRAMS.contains(&program) {
+    let program = normalize_program(&words[0]);
+    if RISKY_PROGRAMS.contains(&program.as_str()) {
         return Some(format!("`{program}` acts outside the project"));
     }
-    if let Some(sub) = words.get(1)
-        && RISKY_SUBCOMMANDS.contains(&(program, sub.as_str()))
-    {
-        return Some(format!("`{program} {sub}` reaches outside the sandbox"));
+    if let Some(sub) = words.get(1) {
+        let sub_lower = sub.to_ascii_lowercase();
+        if RISKY_SUBCOMMANDS.contains(&(program.as_str(), sub_lower.as_str())) {
+            return Some(format!("`{program} {sub}` reaches outside the sandbox"));
+        }
     }
-    if program == "rm"
-        && words
+    let is_rm_recursive = program == "rm"
+        && words[1..]
             .iter()
-            .any(|w| w.starts_with('-') && w.contains(['r', 'R']))
-    {
+            .any(|w| w.starts_with('-') && w.contains(['r', 'R']));
+    let is_win_cmd_recursive = matches!(program.as_str(), "del" | "erase" | "rmdir" | "rd")
+        && words[1..].iter().any(|w| is_win_recursive_switch(w));
+    let is_ps_recursive = matches!(
+        program.as_str(),
+        "remove-item" | "ri" | "del" | "erase" | "rmdir" | "rd"
+    ) && words[1..].iter().any(|w| is_ps_recurse_flag(w));
+
+    if is_rm_recursive || is_win_cmd_recursive || is_ps_recursive {
         // recursive removal only inside the sandbox, never of the sandbox itself
         let targets: Vec<&str> = words[1..]
             .iter()
             .map(String::as_str)
-            .filter(|w| !w.starts_with('-'))
+            .filter(|w| !w.starts_with('-') && !(is_win_cmd_recursive && is_win_cmd_switch(w)))
             .collect();
-        if targets.is_empty() || targets.iter().any(|t| matches!(*t, "." | "./" | "*" | "/")) {
+        if targets.is_empty() || targets.iter().any(|t| is_broad_delete_target(t)) {
             return Some("removes everything in a folder".to_string());
         }
     }
     for word in &words[1..] {
         // --flag=/some/path counts as a path too
         let arg = word.split_once('=').map_or(word.as_str(), |(_, v)| v);
-        let path = Path::new(arg);
-        if path.is_absolute() {
-            let inside = path.starts_with(sandbox) || path.starts_with(canonical_root);
-            let harmless = matches!(arg, "/dev/null" | "/dev/stdout" | "/dev/stderr");
+        let path_buf = omegaz_core::platform::strip_verbatim(PathBuf::from(arg));
+        let path = path_buf.as_path();
+        if path.is_absolute() || is_windows_drive_or_unc_path(arg) {
+            let inside = path_starts_with(path, sandbox) || path_starts_with(path, canonical_root);
+            let harmless = matches!(arg, "/dev/null" | "/dev/stdout" | "/dev/stderr")
+                || arg.eq_ignore_ascii_case("NUL");
             if !inside && !harmless {
                 return Some(format!("touches {arg}, outside the sandbox"));
             }
@@ -563,6 +739,7 @@ fn risky_segment_reason(segment: &str, sandbox: &Path, canonical_root: &Path) ->
         if path
             .components()
             .any(|c| matches!(c, std::path::Component::ParentDir))
+            || arg.split('\\').any(|c| c == "..")
         {
             return Some(format!("`{arg}` may leave the sandbox"));
         }
@@ -572,7 +749,7 @@ fn risky_segment_reason(segment: &str, sandbox: &Path, canonical_root: &Path) ->
 
 /// Why a command still needs the user's OK at Full, or `None` when it can run.
 /// Allows safe pipelines/chains (`|`, `||`, `&&`, `;`) when every sub-command stays inside
-/// the sandbox and avoids risky programs, redirects, command substitution, or `$`/`~`.
+/// the sandbox and avoids risky programs, redirects, command substitution, or `$`/`~`/`%VAR%`.
 pub fn risky_command_reason(command: &str, sandbox: &Path) -> Option<String> {
     let cmd = command.trim();
     if cmd.is_empty() {
@@ -582,9 +759,8 @@ pub fn risky_command_reason(command: &str, sandbox: &Path) -> Option<String> {
         Ok(segs) => segs,
         Err(reason) => return Some(reason.to_string()),
     };
-    let canonical_root = sandbox
-        .canonicalize()
-        .unwrap_or_else(|_| sandbox.to_path_buf());
+    let canonical_root = omegaz_core::platform::canonicalize_clean(sandbox)
+        .unwrap_or_else(|_| omegaz_core::platform::strip_verbatim(sandbox.to_path_buf()));
     for segment in &segments {
         if let Some(reason) = risky_segment_reason(segment, sandbox, &canonical_root) {
             return Some(reason);
@@ -916,5 +1092,62 @@ mod tests {
         save_rules(&path, std::slice::from_ref(&rule)).unwrap();
         assert_eq!(load_rules(&path), vec![rule]);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn windows_program_normalization_and_risky_commands() {
+        assert_eq!(normalize_program("CMD.EXE"), "cmd");
+        assert_eq!(
+            normalize_program(r"C:\Windows\System32\powershell.exe"),
+            "powershell"
+        );
+        assert_eq!(normalize_program("curl.exe"), "curl");
+        assert_eq!(normalize_program("Start-Process.PS1"), "start-process");
+
+        let sbx = Path::new("/sbx/work");
+        for risky in [
+            "CMD.EXE /c dir",
+            r"C:\Windows\System32\powershell.exe -NoProfile -Command ls",
+            "curl.exe https://example.com",
+            "PowerShell.exe -Command Get-ChildItem",
+            "GIT.EXE push origin main",
+            "winget install foo",
+            "echo %USERPROFILE%",
+            r#"dir "%APPDATA%\npm""#,
+            "rmdir /s .",
+            r"rd /S /Q C:\",
+            "del /s *",
+            "Remove-Item -Recurse -Force .",
+        ] {
+            assert!(risky_command_reason(risky, sbx).is_some(), "{risky}");
+        }
+    }
+
+    #[test]
+    fn windows_paths_stay_intact_and_match_case_insensitively() {
+        assert_eq!(
+            split_shell_words(r"type C:\work\a.rs"),
+            vec!["type", r"C:\work\a.rs"]
+        );
+        assert_eq!(
+            split_shell_words(r"C:\Windows\System32\powershell.exe -c ls"),
+            vec![r"C:\Windows\System32\powershell.exe", "-c", "ls"]
+        );
+
+        assert!(path_starts_with_inner(
+            Path::new(r"\\?\C:\Users\Dev\work\src\a.rs"),
+            Path::new(r"c:\users\dev\work"),
+            true
+        ));
+        assert!(!path_starts_with_inner(
+            Path::new(r"C:\Users\Dev\work2\a.rs"),
+            Path::new(r"C:\Users\Dev\work"),
+            true
+        ));
+        assert!(path_starts_with_inner(
+            Path::new(r"\\?\UNC\Server\Share\repo\src\lib.rs"),
+            Path::new(r"\\server\share\repo"),
+            true
+        ));
     }
 }

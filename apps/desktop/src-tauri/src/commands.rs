@@ -961,7 +961,7 @@ async fn execute_approved_tool_in_home(
 }
 
 async fn run_git_cmd(repo_path: Option<&str>, args: &[&str]) -> Result<String, String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = omegaz_core::platform::tokio_command("git");
     if let Some(dir) = repo_path.map(str::trim).filter(|s| !s.is_empty()) {
         cmd.current_dir(dir);
     }
@@ -1051,7 +1051,7 @@ fn build_pending_tool_diff_preview(command: &str, input: &str) -> Option<String>
                 }
             });
 
-        let mut cmd = std::process::Command::new("git");
+        let mut cmd = omegaz_core::platform::std_command("git");
         cmd.arg("diff");
         if let Some(ref path) = candidate_path {
             let p = Path::new(path);
@@ -1970,8 +1970,9 @@ pub async fn open_local_file(path: String) -> Result<(), String> {
 
     #[cfg(target_os = "windows")]
     let mut cmd = {
-        let mut c = std::process::Command::new("cmd");
-        c.args(["/C", "start", "", trimmed]);
+        let mut c = std::process::Command::new("rundll32");
+        c.args(["url.dll,FileProtocolHandler", trimmed]);
+        omegaz_core::platform::hide_window_std(&mut c);
         c
     };
 
@@ -3274,14 +3275,17 @@ pub async fn pick_workspace_folder() -> Result<Option<String>, String> {
 
     #[cfg(target_os = "windows")]
     {
-        let script = "Add-Type -AssemblyName System.Windows.Forms; \
+        let script = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+            Add-Type -AssemblyName System.Windows.Forms; \
             $d = New-Object System.Windows.Forms.FolderBrowserDialog; \
             $d.Description = 'Select Workspace Folder for omegaZ Cowork'; \
             if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { \
                 Write-Output $d.SelectedPath \
             }";
-        let output = Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        let mut std_cmd = std::process::Command::new("powershell");
+        std_cmd.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script]);
+        omegaz_core::platform::hide_window_std(&mut std_cmd);
+        let output = Command::from(std_cmd)
             .output()
             .await
             .map_err(|e| format!("Failed to open folder picker: {e}"))?;

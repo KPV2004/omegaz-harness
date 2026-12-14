@@ -6,6 +6,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { askLlmStream, cancelStream, formatIpcError } from "../ipc";
+import { MOD_KEY, MOD_SHIFT } from "../platform";
 import type {
   ApiProviderStatusDto,
   DetectedCliProvider,
@@ -380,7 +381,7 @@ export function QuickAskModal({
               </>
             ) : (
               <span className="quick-ask-hint">
-                Global hotkey: ⌘⇧Space · In-app: ⌘K
+                Global hotkey: {MOD_SHIFT}Space · In-app: {MOD_KEY}K
               </span>
             )}
           </div>

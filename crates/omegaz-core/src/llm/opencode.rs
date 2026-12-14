@@ -34,7 +34,7 @@ impl OpenCodeProvider {
     /// `opencode run --format json` so tool calls show up live in the UI
     fn command(&self, system_prompt: &str, messages: &[Message]) -> Command {
         let prompt = format_cli_prompt(system_prompt, messages);
-        let mut cmd = Command::new("opencode");
+        let mut cmd = crate::platform::tokio_command("opencode");
         cmd.arg("run").arg("--archived").arg("--format").arg("json");
         if !self.model.trim().is_empty() && self.model != "auto" {
             cmd.arg("--model").arg(&self.model);
@@ -49,7 +49,7 @@ impl OpenCodeProvider {
     /// The same agent over the Agent Client Protocol (asks permission instead of
     /// auto-denying)
     fn acp_command(&self) -> AcpCommand {
-        let mut cmd = Command::new("opencode");
+        let mut cmd = crate::platform::tokio_command("opencode");
         cmd.arg("acp");
         // OpenCode allows edits / commands by default; make non-read tools ask
         // (merged over the user's own config) so the app's Allow / Deny prompt decides

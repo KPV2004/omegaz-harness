@@ -73,9 +73,13 @@ pub fn normalize(manifest: &mut ModManifest, mod_dir: &Path) {
         manifest.id = manifest.name.clone();
     }
     for tool in &mut manifest.tools {
-        if let Some(rel) = tool.command.strip_prefix("./") {
+        if let Some(rel) = tool
+            .command
+            .strip_prefix("./")
+            .or_else(|| tool.command.strip_prefix(".\\"))
+        {
             tool.command = mod_dir.join(rel).display().to_string();
-        } else if tool.command.starts_with("../") {
+        } else if tool.command.starts_with("../") || tool.command.starts_with("..\\") {
             tool.command = mod_dir.join(&tool.command).display().to_string();
         }
     }

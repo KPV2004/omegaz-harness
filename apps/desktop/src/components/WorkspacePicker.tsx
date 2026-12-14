@@ -1,27 +1,11 @@
 import { useEffect, useState } from "react";
 import { formatIpcError, pickWorkspaceFolder, resolveWorkspace } from "../ipc";
+import { isTooBroadFolder, pathBasename } from "../platform";
 import { Icon } from "./Icon";
 import { useFloatingMenu } from "./useFloatingMenu";
 
 const RECENT_WORKSPACES_KEY = "omegaz.recentWorkspaces";
 const MAX_RECENT_WORKSPACES = 5;
-
-function folderBasename(dir: string): string {
-  const trimmed = dir.replace(/\/+$/, "");
-  if (!trimmed) return "/";
-  const parts = trimmed.split(/[\\/]/).filter(Boolean);
-  return parts[parts.length - 1] || trimmed;
-}
-
-function isTooBroadFolder(dir: string): boolean {
-  const normalized = dir.trim().replace(/[\\/]+$/, "");
-  if (!normalized || normalized === "/" || normalized === "~") return true;
-  if (/^[A-Za-z]:$/.test(normalized)) return true;
-  if (/^\/(Users|home|Volumes|mnt|media|opt|var|tmp|etc|usr|System|Library)$/i.test(normalized)) {
-    return true;
-  }
-  return false;
-}
 
 function loadRecentWorkspaces(): string[] {
   try {
@@ -106,7 +90,7 @@ export function WorkspacePicker({ value, disabled, isTauri, onChange }: Workspac
     }
   };
 
-  const name = value ? folderBasename(value) : null;
+  const name = value ? pathBasename(value) : null;
 
   return (
     <div className="provider-picker workspace-picker" ref={containerRef}>
@@ -161,7 +145,7 @@ export function WorkspacePicker({ value, disabled, isTauri, onChange }: Workspac
                     onClick={() => void applyFolder(dir)}
                   >
                     <span className="cw-popover-item-text">
-                      <span className="cw-popover-item-name">{folderBasename(dir)}</span>
+                      <span className="cw-popover-item-name">{pathBasename(dir)}</span>
                       <span className="cw-popover-item-path">{dir}</span>
                     </span>
                     {selected && <Icon name="check" size={13} />}

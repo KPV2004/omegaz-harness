@@ -41,13 +41,17 @@ function extractText(node: ReactNode): string {
 }
 
 function parseLocalFilePath(href: string): string {
-  const withoutScheme = href.replace(/^file:\/\//i, "");
+  const withoutScheme = href
+    .replace(/^file:\/\//i, "")
+    .replace(/^localhost(?=\/)/i, "");
   const withoutAnchor = withoutScheme.replace(/#.*$/, "");
+  let decoded: string;
   try {
-    return decodeURIComponent(withoutAnchor);
+    decoded = decodeURIComponent(withoutAnchor);
   } catch {
-    return withoutAnchor;
+    decoded = withoutAnchor;
   }
+  return decoded.replace(/^\/([A-Za-z]:)/, "$1");
 }
 
 async function copyText(text: string): Promise<void> {

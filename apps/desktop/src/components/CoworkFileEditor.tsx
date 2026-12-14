@@ -1,3 +1,4 @@
+import { MOD_KEY } from "../platform";
 import { CodeEditor, DiffView } from "./codemirror";
 import { Icon } from "./Icon";
 import type { CoworkFilesState } from "./useCoworkFiles";
@@ -21,7 +22,7 @@ export function CoworkFileEditor({ files }: { files: CoworkFilesState }) {
         {tabs.map((p) => (
           <div key={p} className={`cf-tab ${active === p ? "is-active" : ""}`}>
             <button type="button" role="tab" aria-selected={active === p} onClick={() => files.setActive(p)} title={p}>
-              {p.split("/").pop()}
+              {p.split(/[\\/]/).pop()}
               {files.isDirty(p) && <span className="cf-dirty" aria-label="unsaved">●</span>}
             </button>
             <button type="button" className="cf-tab-close" onClick={() => files.closeTab(p)} aria-label={`Close ${p}`}>
@@ -76,7 +77,7 @@ export function CoworkFileEditor({ files }: { files: CoworkFilesState }) {
             className="btn btn-primary"
             onClick={() => void files.save()}
             disabled={!editable || !dirty || files.saving}
-            title={editable ? "Save to the sandbox copy (⌘S)" : files.readOnlyReason ?? undefined}
+            title={editable ? `Save to the sandbox copy (${MOD_KEY}S)` : files.readOnlyReason ?? undefined}
           >
             {files.saving ? "Saving…" : "Save"}
           </button>
