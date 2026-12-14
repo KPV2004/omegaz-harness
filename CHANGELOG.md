@@ -2,6 +2,12 @@
 
 All notable changes to omegaZ. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.5.3] - 2026-12-14
+
+### Changed
+- **Deep Research redesign**: centered prompt-first hero layout matching Cowork and Chat, integrated `ProviderPicker` and `ModelPicker` wired to `providerOverride` / `modelOverride`, frosted starter topic pills, and a centered 900px opaque reading column for live progress and reports with `New research`, `Copy`, and `Save to Knowledge` actions.
+- **Collapsed Sidebar Rail redesign**: hover-to-expand `Ωz` brand mark, accented Quick Ask trigger, grouped navigation with hairline dividers, live Cowork status dot, instant floating right-side tooltips, and a compact profile switcher avatar above Settings.
+
 ## [0.5.2] - 2026-12-13
 
 ### Fixed
