@@ -1857,7 +1857,7 @@ function NavGroup({
           const isIndex = node.path.toLowerCase() === "index.md";
           const visual = isIndex
             ? { icon: "book" as const, tone: "md" }
-            : fileVisual(node.path.split("/").pop() ?? node.path);
+            : fileVisual(node.path.split(/[\\/]/).pop() ?? node.path);
           const meta = [
             node.updated_at ? relativeTime(node.updated_at) : null,
             node.projects[0] ?? (node.tags[0] ? `#${node.tags[0]}` : null),
@@ -1955,7 +1955,7 @@ function parseCsv(value: string): string[] {
 }
 
 function stemOf(relPath: string): string {
-  const base = relPath.split("/").pop() ?? relPath;
+  const base = relPath.split(/[\\/]/).pop() ?? relPath;
   return base.replace(/\.[^.]+$/, "");
 }
 

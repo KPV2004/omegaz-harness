@@ -11,7 +11,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::process::Command;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QuotaBucket {
@@ -96,7 +95,7 @@ pub async fn fetch_quota(provider: &str) -> ProviderQuota {
 }
 
 async fn agy_quota() -> ProviderQuota {
-    let mut cmd = Command::new("agy");
+    let mut cmd = crate::platform::tokio_command("agy");
     cmd.arg("usage").arg("--json").kill_on_drop(true);
     let out = match tokio::time::timeout(Duration::from_secs(20), cmd.output()).await {
         Ok(Ok(out)) if out.status.success() => out,

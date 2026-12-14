@@ -19,7 +19,7 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -183,6 +183,21 @@ impl Sandbox {
                 {
                     let target = fs::read_link(&src)?;
                     let _ = std::os::unix::fs::symlink(target, &dest);
+                }
+                #[cfg(windows)]
+                {
+                    if let Ok(target) = fs::read_link(&src) {
+                        let linked = if src.is_dir() {
+                            std::os::windows::fs::symlink_dir(&target, &dest)
+                        } else {
+                            std::os::windows::fs::symlink_file(&target, &dest)
+                        };
+                        if linked.is_err() && src.is_file() {
+                            let _ = fs::copy(&src, &dest);
+                        }
+                    } else if src.is_file() {
+                        let _ = fs::copy(&src, &dest);
+                    }
                 }
                 continue;
             }
@@ -509,6 +524,8 @@ impl Sandbox {
     fn git(&self, args: &[&str]) -> Result<Output> {
         let git_dir = self.git_dir();
         let work = self.work_dir();
+        let hooks_empty = git_dir.join("hooks-empty");
+        let _ = fs::create_dir_all(&hooks_empty);
         let mut full: Vec<String> = vec![
             format!("--git-dir={}", git_dir.display()),
             format!("--work-tree={}", work.display()),
@@ -523,7 +540,7 @@ impl Sandbox {
             "-c".into(),
             "commit.gpgsign=false".into(),
             "-c".into(),
-            "core.hooksPath=/dev/null".into(),
+            format!("core.hooksPath={}", hooks_empty.display()),
         ];
         full.extend(args.iter().map(|s| s.to_string()));
         let refs: Vec<&str> = full.iter().map(String::as_str).collect();
@@ -578,7 +595,7 @@ fn run_git_env(
     stdin: Option<&[u8]>,
     envs: &[(&str, &Path)],
 ) -> Result<Output> {
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::platform::std_command("git");
     cmd.args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .envs(envs.iter().map(|(k, v)| (*k, *v)))
@@ -613,7 +630,7 @@ fn run_git_env(
 
 /// `git apply [--check]` a patch inside `workspace`; returns the raw output (no bail).
 fn git_apply(workspace: &Path, patch: &[u8], check: bool) -> Result<Output> {
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::platform::std_command("git");
     cmd.arg("apply").arg("--whitespace=nowarn").arg("-p1");
     if check {
         cmd.arg("--check");
@@ -636,7 +653,7 @@ fn git_apply(workspace: &Path, patch: &[u8], check: bool) -> Result<Output> {
 /// Files to copy, relative to `workspace`: git's view (tracked + untracked, minus
 /// ignored) when it's inside a repo, else a walk skipping [`DEFAULT_EXCLUDES`].
 fn list_source_files(workspace: &Path) -> Result<(Vec<PathBuf>, bool)> {
-    let git = Command::new("git")
+    let git = crate::platform::std_command("git")
         .args([
             "ls-files",
             "-z",
@@ -933,7 +950,7 @@ mod tests {
     #[test]
     fn git_workspace_copies_only_non_ignored_files() {
         let ws = temp("gitws");
-        let ok = Command::new("git")
+        let ok = crate::platform::std_command("git")
             .args(["init", "-q"])
             .current_dir(&ws)
             .status()

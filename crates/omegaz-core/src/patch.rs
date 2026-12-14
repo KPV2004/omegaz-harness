@@ -7,7 +7,7 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -55,8 +55,7 @@ pub fn resolve_workspace(raw: &str) -> Result<PathBuf> {
         }
         None => PathBuf::from(trimmed),
     };
-    let canonical = expanded
-        .canonicalize()
+    let canonical = crate::platform::canonicalize_clean(&expanded)
         .with_context(|| format!("ไม่พบโฟลเดอร์ {}", expanded.display()))?;
     if !canonical.is_dir() {
         bail!("{} ไม่ใช่โฟลเดอร์", canonical.display());
@@ -68,22 +67,56 @@ pub fn resolve_workspace(raw: &str) -> Result<PathBuf> {
 }
 
 /// A folder too broad to be a project: the whole disk (`/`, `C:\\`), a top-level folder
-/// (`/Users`, `/usr`, `/Volumes`…) or the home folder itself. Agents and Cowork sandboxes
-/// must not run there: a sandbox would try to copy everything, and an agent would see it.
+/// (`/Users`, `/usr`, `/Volumes`… on Unix; `C:\\Windows`, `C:\\Users`, `C:\\Program Files`,
+/// `C:\\Program Files (x86)`, `C:\\ProgramData` on Windows) or the home folder itself.
+/// Agents and Cowork sandboxes must not run there: a sandbox would try to copy everything,
+/// and an agent would see it.
 ///
 /// An app opened from Finder or the Dock has `/` as its current directory, so any code
 /// falling back to `current_dir()` lands here.
 pub fn is_too_broad_workspace(path: &Path) -> bool {
-    let p = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let p = crate::platform::canonicalize_clean(path)
+        .unwrap_or_else(|_| crate::platform::strip_verbatim(path.to_path_buf()));
     let Some(parent) = p.parent() else {
-        return true; // the root
+        return true; // the root (`/` or `C:\`)
     };
-    if parent.parent().is_none() {
-        return true; // a top-level folder
+
+    #[cfg(windows)]
+    {
+        if parent.parent().is_none()
+            && p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(is_windows_system_root_dir)
+        {
+            return true;
+        }
+        return directories::BaseDirs::new()
+            .map(|b| b.home_dir().to_path_buf())
+            .is_some_and(|home| {
+                let clean_home = crate::platform::canonicalize_clean(&home)
+                    .unwrap_or_else(|_| crate::platform::strip_verbatim(home));
+                p.to_string_lossy()
+                    .eq_ignore_ascii_case(&clean_home.to_string_lossy())
+            });
     }
-    directories::BaseDirs::new()
-        .map(|b| b.home_dir().to_path_buf())
-        .is_some_and(|home| p == home.canonicalize().unwrap_or(home))
+
+    #[cfg(not(windows))]
+    {
+        if parent.parent().is_none() {
+            return true; // a top-level folder
+        }
+        directories::BaseDirs::new()
+            .map(|b| b.home_dir().to_path_buf())
+            .is_some_and(|home| p == crate::platform::canonicalize_clean(&home).unwrap_or(home))
+    }
+}
+
+#[cfg(any(windows, test))]
+fn is_windows_system_root_dir(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "windows" | "users" | "program files" | "program files (x86)" | "programdata"
+    )
 }
 
 /// Why a folder was refused as a workspace, in words.
@@ -130,7 +163,7 @@ struct GitOutput {
 }
 
 fn git_apply(workspace: &Path, patch: &str, strip: u8, extra: &[&str]) -> Result<GitOutput> {
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::platform::std_command("git");
     cmd.arg("apply")
         // model-written hunks often have wrong line counts in their @@ headers
         .arg("--recount")
@@ -257,6 +290,26 @@ mod broad_workspace_tests {
         assert!(resolve_workspace("/").is_err());
         assert!(too_broad_workspace_message(Path::new("/")).contains("too broad"));
     }
+
+    #[test]
+    fn windows_system_root_dirs_are_distinguished_from_project_dirs() {
+        for sys in [
+            "Windows",
+            "Users",
+            "Program Files",
+            "Program Files (x86)",
+            "ProgramData",
+            "windows",
+        ] {
+            assert!(is_windows_system_root_dir(sys), "{sys} should be blocked");
+        }
+        for proj in ["my-project", "dev", "src", "work"] {
+            assert!(
+                !is_windows_system_root_dir(proj),
+                "{proj} should be allowed"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -272,7 +325,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("omegaz-patch-{tag}-{nanos}"));
         fs::create_dir_all(dir.join("src")).unwrap();
         fs::write(dir.join("src/lib.rs"), "fn a() {}\nfn b() {}\nfn c() {}\n").unwrap();
-        dir.canonicalize().unwrap()
+        crate::platform::canonicalize_clean(&dir).unwrap()
     }
 
     const EDIT: &str = "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,3 +1,3 @@\n fn a() {}\n-fn b() {}\n+fn b() { println!(\"hi\"); }\n fn c() {}\n";
@@ -372,7 +425,7 @@ mod tests {
     #[test]
     fn workspace_inside_a_repo_uses_workspace_relative_paths() {
         let repo = temp_ws("repo");
-        Command::new("git")
+        crate::platform::std_command("git")
             .args(["init", "-q"])
             .current_dir(&repo)
             .status()

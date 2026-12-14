@@ -1,4 +1,5 @@
 import { confirmDialog } from "./ConfirmDialog";
+import { isTooBroadFolder, pathBasename } from "../platform";
 import {
   lazy,
   Suspense,
@@ -185,21 +186,6 @@ const STARTER_TEMPLATES: StarterTemplate[] = [
     sandbox: true,
   },
 ];
-
-function folderBasename(path: string): string {
-  const cleaned = path.replace(/[\\/]+$/, "");
-  if (!cleaned) return path || "Choose folder";
-  const parts = cleaned.split(/[\\/]/);
-  return parts[parts.length - 1] || cleaned;
-}
-
-/** The whole disk, or a top-level folder like /Users: never offered as a project folder.
- *  Older versions saved "/" here when the app was opened from Finder. */
-function isTooBroadFolder(path: string): boolean {
-  const p = path.trim().replace(/[\\/]+$/, "");
-  if (p === "" || /^[A-Za-z]:$/.test(p)) return true;
-  return p.split(/[\\/]/).filter(Boolean).length <= 1;
-}
 
 function loadRecentWorkspaces(): string[] {
   try {
@@ -981,7 +967,7 @@ export function CoworkView({
   // =========================================================================
   if (!activeTask) {
     const shortFolder = workspaceDraft
-      ? folderBasename(workspaceDraft)
+      ? pathBasename(workspaceDraft)
       : "Choose folder";
 
     return (
@@ -1112,7 +1098,7 @@ export function CoworkView({
                               >
                                 <span className="cw-popover-item-main">
                                   <span className="cw-popover-item-name">
-                                    {folderBasename(dir)}
+                                    {pathBasename(dir)}
                                   </span>
                                   <span className="cw-popover-item-path">
                                     {dir}
@@ -1355,7 +1341,7 @@ export function CoworkView({
   // VIEW 2: ACTIVE TASK (CLEAN SINGLE-COLUMN FOCUS + COLLAPSIBLE DRAWER)
   // =========================================================================
   const taskFolderLabel = activeTask.workspace
-    ? folderBasename(activeTask.workspace)
+    ? pathBasename(activeTask.workspace)
     : "Current folder";
 
   const isPlanPhase =

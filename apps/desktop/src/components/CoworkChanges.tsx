@@ -277,7 +277,7 @@ export function CoworkChanges({
               title={`Open ${f.path} (sandbox copy)`}
             >
               <Icon name="external-link" size={12} />
-              {f.path.split("/").pop()}
+              {f.path.split(/[\\/]/).pop()}
             </button>
           ))}
         </div>

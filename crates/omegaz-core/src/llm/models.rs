@@ -4,7 +4,6 @@ use std::time::Duration;
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::Value;
-use tokio::process::Command;
 use tokio::time::timeout;
 
 use crate::config::ProviderSettings;
@@ -60,7 +59,9 @@ pub async fn list_models_for_provider(
 }
 
 async fn run_cli_with_timeout(binary: &str, args: &[&str], secs: u64) -> Option<String> {
-    let fut = Command::new(binary).args(args).output();
+    let mut cmd = crate::platform::tokio_command(binary);
+    cmd.args(args).kill_on_drop(true);
+    let fut = cmd.output();
     let output = timeout(Duration::from_secs(secs), fut).await.ok()?.ok()?;
     if !output.status.success() {
         return None;

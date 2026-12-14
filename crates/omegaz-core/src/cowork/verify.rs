@@ -159,6 +159,7 @@ pub async fn run_verify_command(command: &str, cwd: &Path, timeout_secs: u64) ->
         c.arg("-c").arg(command);
         c
     };
+    crate::platform::hide_window_tokio(&mut cmd);
     cmd.current_dir(cwd)
         .env("CI", "1")
         .env("NO_COLOR", "1")

@@ -162,14 +162,16 @@ pub async fn knowledge_pick_files(allow_directories: Option<bool>) -> Result<Vec
     #[cfg(target_os = "windows")]
     {
         let script = if pick_dirs {
-            "Add-Type -AssemblyName System.Windows.Forms; \
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+             Add-Type -AssemblyName System.Windows.Forms; \
              $d = New-Object System.Windows.Forms.FolderBrowserDialog; \
              $d.Description = 'Select Knowledge Folder'; \
              if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { \
                  Write-Output $d.SelectedPath \
              }"
         } else {
-            "Add-Type -AssemblyName System.Windows.Forms; \
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+             Add-Type -AssemblyName System.Windows.Forms; \
              $d = New-Object System.Windows.Forms.OpenFileDialog; \
              $d.Title = 'Select Knowledge Files'; \
              $d.Multiselect = $true; \
@@ -177,8 +179,10 @@ pub async fn knowledge_pick_files(allow_directories: Option<bool>) -> Result<Vec
                  $d.FileNames | ForEach-Object { Write-Output $_ } \
              }"
         };
-        let output = tokio::process::Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        let mut std_cmd = std::process::Command::new("powershell");
+        std_cmd.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script]);
+        omegaz_core::platform::hide_window_std(&mut std_cmd);
+        let output = tokio::process::Command::from(std_cmd)
             .output()
             .await
             .map_err(|e| format!("Failed to open file picker: {e}"))?;
@@ -571,7 +575,7 @@ fn refresh_wiki_index(dir: &Path) {
 #[tauri::command]
 pub async fn knowledge_pull_embed_model() -> Result<String, String> {
     let model = rag::default_embed_model();
-    let output = tokio::process::Command::new("ollama")
+    let output = omegaz_core::platform::tokio_command("ollama")
         .arg("pull")
         .arg(&model)
         .kill_on_drop(true)

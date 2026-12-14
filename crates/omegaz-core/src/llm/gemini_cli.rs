@@ -34,7 +34,7 @@ impl GeminiCliProvider {
     /// `gemini -p` with `-o stream-json` so tool calls and text stream live
     fn command(&self, system_prompt: &str, messages: &[Message]) -> Command {
         let prompt = format_cli_prompt(system_prompt, messages);
-        let mut cmd = Command::new("gemini");
+        let mut cmd = crate::platform::tokio_command("gemini");
         if !self.model.trim().is_empty() && self.model != "auto" {
             cmd.arg("-m").arg(&self.model);
         }
@@ -48,7 +48,7 @@ impl GeminiCliProvider {
     /// The same agent over the Agent Client Protocol (asks permission instead of
     /// auto-denying)
     fn acp_command(&self) -> AcpCommand {
-        let mut cmd = Command::new("gemini");
+        let mut cmd = crate::platform::tokio_command("gemini");
         cmd.arg("--acp");
         if !self.model.trim().is_empty() && self.model != "auto" {
             cmd.arg("-m").arg(&self.model);

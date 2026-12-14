@@ -1,7 +1,6 @@
 //! แหล่งที่มาของ mod จาก git: `owner/repo[/subdir...][@ref]` แล้ว fetch ด้วย git CLI
 
 use std::path::Path;
-use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
@@ -154,7 +153,7 @@ pub fn fetch(spec: &ModSourceSpec, dest: &Path) -> Result<String> {
 }
 
 fn git(cwd: &Path, args: &[&str]) -> Result<String> {
-    let output = Command::new("git")
+    let output = crate::platform::std_command("git")
         .args(args)
         .current_dir(cwd)
         // ห้าม git ถามรหัสผ่านแล้วค้าง (repo private / ไม่มีอยู่จริง)

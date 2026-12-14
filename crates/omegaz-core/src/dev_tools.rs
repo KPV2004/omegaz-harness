@@ -11,7 +11,6 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
-use tokio::process::Command;
 use tokio::time::timeout;
 
 use crate::coding::search_repo;
@@ -169,8 +168,10 @@ pub(crate) fn safe_relative(root: &Path, path: &str) -> Result<PathBuf> {
         bail!("{path}: '..' is not allowed, paths stay inside the workspace");
     }
     let full = root.join(&rel);
-    if let (Ok(real_root), Ok(real)) = (root.canonicalize(), full.canonicalize())
-        && !real.starts_with(&real_root)
+    if let (Ok(real_root), Ok(real)) = (
+        crate::platform::canonicalize_clean(root),
+        crate::platform::canonicalize_clean(&full),
+    ) && !real.starts_with(&real_root)
     {
         bail!("{path} points outside the workspace");
     }
@@ -282,7 +283,7 @@ fn wildcard(p: &[u8], s: &[u8]) -> bool {
 }
 
 async fn git(root: &Path, args: &[&str]) -> Result<ToolOutput> {
-    let mut cmd = Command::new("git");
+    let mut cmd = tokio::process::Command::from(crate::platform::std_command("git"));
     cmd.arg("-C")
         .arg(root)
         .args(args)
@@ -401,7 +402,7 @@ mod tests {
     async fn git_tools_run_read_only_in_the_root() {
         let root = temp_root("git");
         let run = |args: &[&str]| {
-            std::process::Command::new("git")
+            crate::platform::std_command("git")
                 .arg("-C")
                 .arg(&root)
                 .args(args)

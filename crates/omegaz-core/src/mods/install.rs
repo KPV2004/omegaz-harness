@@ -8,7 +8,6 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
@@ -393,12 +392,17 @@ pub fn run_build_step(step: &BuildStep, mod_dir: &Path, id: &str, io: BuildIo) -
         .command
         .split_first()
         .context("[[build]] `command` ว่าง")?;
-    let program_path = if program.starts_with("./") || program.starts_with("../") {
+    let program_path = if let Some(rel) = program
+        .strip_prefix("./")
+        .or_else(|| program.strip_prefix(".\\"))
+    {
+        mod_dir.join(rel).display().to_string()
+    } else if program.starts_with("../") || program.starts_with("..\\") {
         mod_dir.join(program).display().to_string()
     } else {
         program.clone()
     };
-    let mut cmd = Command::new(&program_path);
+    let mut cmd = crate::platform::std_command(&program_path);
     cmd.args(args)
         .current_dir(mod_dir)
         .env("OMEGAZ_MOD_ID", id)
@@ -656,7 +660,7 @@ mod tests {
         }
 
         fn git(&self, args: &[&str]) -> String {
-            let out = Command::new("git")
+            let out = crate::platform::std_command("git")
                 .args([
                     "-c",
                     "user.name=t",

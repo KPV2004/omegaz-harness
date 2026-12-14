@@ -215,8 +215,7 @@ pub fn load_active_mod(home: &Path, profile: Option<&str>, key: &str) -> Result<
 
 /// link โฟลเดอร์ mod ภายนอก (dev mode) — ไม่ copy ไฟล์ แก้แล้วเห็นผลทันที
 pub fn link_mod(home: &Path, path: &Path, profiles: Vec<String>) -> Result<ModEntry> {
-    let path = path
-        .canonicalize()
+    let path = crate::platform::canonicalize_clean(path)
         .with_context(|| format!("ไม่พบโฟลเดอร์ {}", path.display()))?;
     let loaded = load_single_mod(&path)?;
     let id = loaded.manifest.id.clone();
