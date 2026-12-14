@@ -1926,7 +1926,13 @@ export function App() {
         ) : activeTab === "workbench" ? (
           <WorkbenchView activeProfile={activeProfile} isTauri={isTauri} />
         ) : activeTab === "research" ? (
-          <ResearchView profile={selectedProfile} isTauri={isTauri} />
+          <ResearchView
+            profile={selectedProfile}
+            activeProfile={activeProfile}
+            providers={providers}
+            apiProviders={apiProviders}
+            isTauri={isTauri}
+          />
         ) : activeTab === "knowledge" ? (
           <KnowledgeView
             profile={selectedProfile}
