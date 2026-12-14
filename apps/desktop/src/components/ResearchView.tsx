@@ -357,7 +357,7 @@ export function ResearchView({
                   </span>
                 )}
               </div>
-              <button type="submit" className="cw-plan-btn" disabled={!canRun}>
+              <button type="submit" className="rs-submit-btn" disabled={!canRun}>
                 <span>Research</span>
                 <span aria-hidden="true">→</span>
               </button>
@@ -369,13 +369,13 @@ export function ResearchView({
               <button
                 key={item.id}
                 type="button"
-                className="cw-starter-chip"
+                className="rs-starter-pill"
                 onClick={() => {
                   setQuestion(item.prompt);
                   inputRef.current?.focus();
                 }}
               >
-                <Icon name={item.icon} size={13} />
+                <Icon name={item.icon} size={13} className="rs-starter-icon" />
                 <span>{item.label}</span>
               </button>
             ))}
