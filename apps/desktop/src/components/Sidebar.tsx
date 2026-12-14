@@ -241,50 +241,70 @@ export function Sidebar({
   return (
     <aside className={`sidebar ${collapsed ? "is-collapsed" : ""}`}>
       <div className="sidebar-header">
-        {!collapsed && (
-          <div className="brand">
-            <img className="brand-icon" src={appIcon} alt="" width={22} height={22} />
-            <span className="brand-name">omegaZ</span>
-          </div>
-        )}
-        <div className="sidebar-header-actions">
-          {!collapsed && (
-            <button
-              type="button"
-              className="icon-btn sidebar-refresh-btn"
-              onClick={onRefresh}
-              disabled={!isTauri || isRefreshing}
-              aria-label="Refresh workspace"
-              title="Refresh workspace, providers, and mods"
-            >
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 16 16"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className={isRefreshing ? "is-spinning" : undefined}
-                aria-hidden="true"
-              >
-                <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.68" />
-                <path d="M13.5 2.75v2.5h-2.5" />
-              </svg>
-            </button>
-          )}
+        {collapsed ? (
           <button
             type="button"
-            className="icon-btn sidebar-collapse-btn"
+            className="sidebar-rail-brand"
             onClick={onToggleCollapsed}
-            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            aria-expanded={!collapsed}
-            title={`${collapsed ? "Expand" : "Collapse"} sidebar (⌘B)`}
+            aria-label="Expand sidebar"
+            aria-expanded={false}
+            data-tip="Expand sidebar (⌘B)"
           >
-            <Icon name="panel-left" size={15} />
+            <img
+              className="brand-icon sidebar-rail-logo"
+              src={appIcon}
+              alt=""
+              width={22}
+              height={22}
+            />
+            <span className="sidebar-rail-expand-icon" aria-hidden="true">
+              <Icon name="panel-left" size={16} />
+            </span>
           </button>
-        </div>
+        ) : (
+          <>
+            <div className="brand">
+              <img className="brand-icon" src={appIcon} alt="" width={22} height={22} />
+              <span className="brand-name">omegaZ</span>
+            </div>
+            <div className="sidebar-header-actions">
+              <button
+                type="button"
+                className="icon-btn sidebar-refresh-btn"
+                onClick={onRefresh}
+                disabled={!isTauri || isRefreshing}
+                aria-label="Refresh workspace"
+                title="Refresh workspace, providers, and mods"
+              >
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className={isRefreshing ? "is-spinning" : undefined}
+                  aria-hidden="true"
+                >
+                  <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.68" />
+                  <path d="M13.5 2.75v2.5h-2.5" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className="icon-btn sidebar-collapse-btn"
+                onClick={onToggleCollapsed}
+                aria-label="Collapse sidebar"
+                aria-expanded={true}
+                title="Collapse sidebar (⌘B)"
+              >
+                <Icon name="panel-left" size={15} />
+              </button>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Profile: the context everything else belongs to */}
@@ -363,7 +383,8 @@ export function Sidebar({
           className="sidebar-quick-ask-btn"
           onClick={onOpenQuickAsk}
           aria-label="Quick Ask"
-          title="Open Quick Ask popup (⌘K or global ⌘⇧Space)"
+          title={collapsed ? undefined : "Open Quick Ask popup (⌘K or global ⌘⇧Space)"}
+          data-tip={collapsed ? "Quick Ask (⌘K)" : undefined}
         >
           <span className="sidebar-quick-ask-left">
             <svg
@@ -396,7 +417,7 @@ export function Sidebar({
           onClick={() => onSelectView("chat")}
           aria-current={activeView === "chat" ? "page" : undefined}
           aria-label="Chat"
-          title={collapsed ? "Chat" : undefined}
+          data-tip={collapsed ? "Chat" : undefined}
         >
           <svg
             className="sidebar-nav-icon"
@@ -423,7 +444,7 @@ export function Sidebar({
           onClick={() => onSelectView("cowork")}
           aria-current={activeView === "cowork" ? "page" : undefined}
           aria-label="Cowork"
-          title={collapsed ? "Cowork" : undefined}
+          data-tip={collapsed ? "Cowork" : undefined}
         >
           <svg
             className="sidebar-nav-icon"
@@ -443,18 +464,28 @@ export function Sidebar({
           </svg>
           <span className="sidebar-nav-label">Cowork</span>
           {coworkBadgeCount > 0 && (
-            <span
-              className={`sidebar-nav-badge ${
-                approvalTaskCount > 0 ? "is-approval" : "is-running"
-              }`}
-              title={
-                approvalTaskCount > 0
-                  ? `${approvalTaskCount} task(s) need you`
-                  : `${runningTaskCount} task(s) running`
-              }
-            >
-              {approvalTaskCount > 0 ? approvalTaskCount : coworkBadgeCount}
-            </span>
+            <>
+              <span
+                className={`sidebar-nav-badge ${
+                  approvalTaskCount > 0 ? "is-approval" : "is-running"
+                }`}
+                title={
+                  approvalTaskCount > 0
+                    ? `${approvalTaskCount} task(s) need you`
+                    : `${runningTaskCount} task(s) running`
+                }
+              >
+                {approvalTaskCount > 0 ? approvalTaskCount : coworkBadgeCount}
+              </span>
+              {collapsed && (
+                <span
+                  className={`sidebar-rail-dot ${
+                    approvalTaskCount > 0 ? "is-approval" : "is-running"
+                  }`}
+                  aria-hidden="true"
+                />
+              )}
+            </>
           )}
         </button>
 
@@ -466,7 +497,7 @@ export function Sidebar({
           onClick={() => onSelectView("compare")}
           aria-current={activeView === "compare" ? "page" : undefined}
           aria-label="Compare"
-          title={collapsed ? "Compare" : undefined}
+          data-tip={collapsed ? "Compare" : undefined}
         >
           <svg
             className="sidebar-nav-icon"
@@ -486,6 +517,8 @@ export function Sidebar({
           <span className="sidebar-nav-label">Compare</span>
         </button>
 
+        {collapsed && <div className="sidebar-rail-divider" aria-hidden="true" />}
+
         <button
           type="button"
           className={`sidebar-nav-item ${
@@ -494,7 +527,7 @@ export function Sidebar({
           onClick={() => onSelectView("mods")}
           aria-current={activeView === "mods" ? "page" : undefined}
           aria-label="Mods"
-          title={collapsed ? "Mods" : undefined}
+          data-tip={collapsed ? "Mods" : undefined}
         >
           <svg
             className="sidebar-nav-icon"
@@ -526,7 +559,7 @@ export function Sidebar({
           onClick={() => onSelectView("workbench")}
           aria-current={activeView === "workbench" ? "page" : undefined}
           aria-label="Workbench"
-          title={collapsed ? "Workbench" : undefined}
+          data-tip={collapsed ? "Workbench" : undefined}
         >
           <svg
             className="sidebar-nav-icon"
@@ -555,7 +588,7 @@ export function Sidebar({
           onClick={() => onSelectView("knowledge")}
           aria-current={activeView === "knowledge" ? "page" : undefined}
           aria-label="Knowledge"
-          title={collapsed ? "Knowledge" : undefined}
+          data-tip={collapsed ? "Knowledge" : undefined}
         >
           <Icon name="book" size={15} className="sidebar-nav-icon" />
           <span className="sidebar-nav-label">Knowledge</span>
@@ -567,7 +600,7 @@ export function Sidebar({
           onClick={() => onSelectView("research")}
           aria-current={activeView === "research" ? "page" : undefined}
           aria-label="Research"
-          title={collapsed ? "Research" : undefined}
+          data-tip={collapsed ? "Deep Research" : undefined}
         >
           <Icon name="search" size={15} className="sidebar-nav-icon" />
           <span className="sidebar-nav-label">Research</span>
@@ -581,7 +614,7 @@ export function Sidebar({
           onClick={() => onSelectView("usage")}
           aria-current={activeView === "usage" ? "page" : undefined}
           aria-label="Usage"
-          title={collapsed ? "Usage" : undefined}
+          data-tip={collapsed ? "Usage" : undefined}
         >
           <svg
             className="sidebar-nav-icon"
@@ -606,15 +639,16 @@ export function Sidebar({
 
       {collapsed ? (
         <div className="sidebar-rail">
+          <div className="sidebar-rail-divider" aria-hidden="true" />
           <button
             type="button"
-            className="sidebar-nav-item"
+            className="sidebar-nav-item sidebar-rail-new-btn"
             onClick={onNewChat}
             disabled={!isTauri || !selectedProfile}
             aria-label="New chat"
-            title="New chat"
+            data-tip="New chat"
           >
-            <Icon name="plus" size={15} className="sidebar-nav-icon" />
+            <Icon name="plus" size={16} className="sidebar-nav-icon" />
           </button>
         </div>
       ) : (
@@ -909,12 +943,67 @@ export function Sidebar({
 
       {/* Pinned Sidebar Footer */}
       <div className="sidebar-footer">
+        {collapsed && profiles.length > 0 && (
+          <div className="sidebar-rail-profile" ref={profileMenu.containerRef}>
+            <button
+              type="button"
+              ref={profileMenu.triggerRef}
+              className={`sidebar-rail-avatar-btn ${profileMenu.open ? "is-open" : ""}`}
+              onClick={() => profileMenu.setOpen((o) => !o)}
+              aria-haspopup="listbox"
+              aria-expanded={profileMenu.open}
+              aria-label={`Profile: ${activeProfile?.name ?? "Choose profile"}`}
+              data-tip={`Profile: ${activeProfile?.name ?? "Choose"}${activeProfile?.privacy === "strict" ? " (strict)" : ""}`}
+            >
+              <span className="sidebar-profile-avatar" aria-hidden="true">
+                {(activeProfile?.name ?? "?").slice(0, 1).toUpperCase()}
+              </span>
+              {activeProfile?.privacy === "strict" && (
+                <span className="sidebar-rail-lock-dot" aria-hidden="true" />
+              )}
+            </button>
+            {profileMenu.renderMenu(
+              <div
+                ref={profileMenu.menuRef}
+                className="sc-menu"
+                style={profileMenu.menuStyle ?? undefined}
+                role="listbox"
+                aria-label="Profiles"
+              >
+                <div className="sc-menu-label">Profiles</div>
+                {profiles.map((p) => (
+                  <button
+                    key={p.name}
+                    type="button"
+                    role="option"
+                    aria-selected={p.name === selectedProfile}
+                    className={`sc-menu-item ${p.name === selectedProfile ? "is-selected" : ""}`}
+                    onClick={() => {
+                      onSelectProfile(p.name);
+                      profileMenu.setOpen(false);
+                    }}
+                  >
+                    <ProviderIcon providerId={p.provider} size={14} />
+                    <span className="sc-menu-item-label">
+                      {p.name}
+                      {p.privacy === "strict" && (
+                        <span className="sidebar-profile-strict"> · strict</span>
+                      )}
+                    </span>
+                    {p.name === selectedProfile && <Icon name="check" size={13} />}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         <button
           type="button"
           className={`sidebar-settings-btn ${isSettingsOpen ? "is-active" : ""}`}
           onClick={onOpenSettings}
           aria-label="Settings"
-          title={`Settings (⌘,)${activeThemeName ? ` · theme: ${activeThemeName}` : ""}`}
+          title={collapsed ? undefined : `Settings (⌘,)${activeThemeName ? ` · theme: ${activeThemeName}` : ""}`}
+          data-tip={collapsed ? "Settings (⌘,)" : undefined}
         >
           <span className="sidebar-settings-left">
             <svg
