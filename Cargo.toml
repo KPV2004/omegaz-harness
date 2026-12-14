@@ -8,7 +8,7 @@ members = [
 default-members = ["crates/omegaz-cli"]
 
 [workspace.package]
-version = "0.5.3"
+version = "0.5.4"
 edition = "2024"
 
 [workspace.dependencies]

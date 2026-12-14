@@ -2,6 +2,13 @@
 
 All notable changes to omegaZ. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.5.4] - 2026-12-14
+
+### Fixed
+- **Windows CLI provider discovery & execution**: added `omegaz_core::platform` with `PATHEXT`-aware binary resolution (`.exe` > `.cmd` > `.bat` > `.com`, skipping extensionless POSIX `#!` scripts), OS fallback binary directories (`%APPDATA%\npm`, Ollama, Antigravity, Scoop, Cargo, Bun, Volta, Deno, etc.), npm `.cmd` shim unwrapping to `node.exe` (preventing multiline prompt failures from Rust CVE-2024-24576), and `CREATE_NO_WINDOW` to stop console window flashing.
+- **Windows PATH, verbatim paths, pickers & sandbox**: enabled OS-native `PATH` augmentation in `shell_path.rs`, stripped `\\?\` verbatim prefixes from `canonicalize()`, added `-STA` + UTF-8 output encoding + hidden window to Windows file/folder pickers, switched `open_local_file` on Windows to `rundll32 url.dll,FileProtocolHandler`, replaced `/dev/null` hooks path with an empty sandbox dir, and added Windows symlink/copy fallback.
+- **Windows permissions & frontend polish**: hardened `permissions.rs` for Windows paths (`\\?\`, case-insensitive prefixes, backslashes, `.exe`/`.cmd`/`.bat`/`.ps1` normalization, Windows risky programs, `%VAR%`, and recursive `del`/`rmdir`/`Remove-Item`), fixed `file:///C:/...` links in `MarkdownRenderer`, unified broad-folder guards (`C:\Users`, `C:\Windows`, UNC roots), and updated shortcut labels to `Ctrl+` on Windows/Linux.
+
 ## [0.5.3] - 2026-12-14
 
 ### Changed
