@@ -183,9 +183,19 @@ export interface SessionSummary {
 
 export type ChatRole = "user" | "assistant";
 
+export interface AttachmentDto {
+  id: string;
+  name: string;
+  path: string;
+  mime: string;
+  kind: "file" | "image";
+  size: number;
+}
+
 export interface ChatMessageDto {
   role: ChatRole;
   content: string;
+  attachments?: AttachmentDto[];
 }
 
 export interface RagHit {
@@ -787,6 +797,7 @@ export interface CoworkTask {
   goal: string;
   workspace: string;
   constraints: string;
+  attachments?: AttachmentDto[];
   provider: string;
   model: string;
   effort?: string | null;
@@ -857,6 +868,7 @@ export interface CreateCoworkTaskDto {
   permission_level?: PermissionLevel;
   /** false = edit the workspace directly; default true (sandbox copy) */
   sandbox?: boolean;
+  attachments?: AttachmentDto[];
 }
 
 export type CoworkStepEvent =
@@ -948,6 +960,7 @@ export interface DeepResearchRequest {
   question: string;
   providerOverride?: string | null;
   modelOverride?: string | null;
+  attachments?: AttachmentDto[];
 }
 
 export interface DeepResearchResult {

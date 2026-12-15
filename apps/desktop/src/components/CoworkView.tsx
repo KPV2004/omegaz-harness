@@ -44,6 +44,12 @@ import { CoworkVerification } from "./CoworkVerification";
 
 import { CoworkFilesTree } from "./CoworkFilesTree";
 import { useCoworkFiles } from "./useCoworkFiles";
+import {
+  AttachmentButton,
+  AttachmentChips,
+  MAX_ATTACHMENTS,
+  useAttachments,
+} from "./Attachments";
 
 // CodeMirror is only downloaded when a file is opened
 const CoworkFileEditor = lazy(() =>
@@ -321,6 +327,8 @@ export function CoworkView({
     [tasks, activeTaskId]
   );
 
+  const attachmentState = useAttachments(activeProfile?.name ?? null, isTauri);
+
   // Brief / Prompt-First Composer state
   const [goalDraft, setGoalDraft] = useState("");
   const [workspaceDraft, setWorkspaceDraft] = useState(workspace ?? "");
@@ -566,8 +574,11 @@ export function CoworkView({
   // Submit new task (Plan Task)
   const submitPlanTask = async () => {
     if (!isTauri || !activeProfile || isGeneratingPlan) return;
+    const attachments = attachmentState.attachments;
     const trimmedGoal = goalDraft.trim();
-    if (!trimmedGoal) return;
+    if (!trimmedGoal && attachments.length === 0) return;
+    const goalForTask =
+      trimmedGoal || "Review and use the attached files to complete the task.";
 
     const trimmedWorkspace = workspaceDraft.trim();
     if (trimmedWorkspace) {
@@ -581,7 +592,7 @@ export function CoworkView({
     try {
       const task = await createCoworkTask({
         profile: activeProfile.name,
-        goal: trimmedGoal,
+        goal: goalForTask,
         workspace: trimmedWorkspace,
         constraints: constraintsDraft.trim(),
         provider: providerDraft,
@@ -590,6 +601,7 @@ export function CoworkView({
         autonomy: autonomyDraft,
         permission_level: permissionDraft,
         sandbox: sandboxDraft,
+        attachments,
       });
       if (!mountedRef.current) return;
       onTaskUpserted(task);
@@ -598,6 +610,7 @@ export function CoworkView({
       setGoalDraft("");
       setConstraintsDraft("");
       setShowRules(false);
+      attachmentState.clearAttachments();
     } catch (err) {
       if (mountedRef.current) {
         setError(formatIpcError(err));
@@ -1004,6 +1017,23 @@ export function CoworkView({
           </div>
 
           <form className="cw-composer" onSubmit={handleGeneratePlan}>
+            <AttachmentChips
+              attachments={attachmentState.attachments}
+              previews={attachmentState.previews}
+              onRemove={attachmentState.removeAttachment}
+            />
+            {attachmentState.error && (
+              <div className="attachment-error" role="alert">
+                <span>{attachmentState.error}</span>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => attachmentState.setError(null)}
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
             <textarea
               ref={composerRef}
               className="cw-composer-input"
@@ -1011,6 +1041,7 @@ export function CoworkView({
               value={goalDraft}
               onChange={(e) => setGoalDraft(e.target.value)}
               onKeyDown={handleComposerKeyDown}
+              onPaste={(e) => attachmentState.handlePaste(e)}
               placeholder="Describe the task, e.g. “add CSV export to the usage page, with tests”"
               aria-label="What should omegaZ work on?"
               disabled={!isTauri || isGeneratingPlan}
@@ -1046,6 +1077,16 @@ export function CoworkView({
 
             <div className="cw-composer-bar">
               <div className="cw-composer-controls">
+                <AttachmentButton
+                  label=""
+                  onFiles={(files) => void attachmentState.addFiles(files)}
+                  disabled={
+                    !isTauri ||
+                    isGeneratingPlan ||
+                    attachmentState.busy ||
+                    attachmentState.attachments.length >= MAX_ATTACHMENTS
+                  }
+                />
                 {/* GUI Workspace Folder Picker */}
                 <div className="cw-folder-wrap" ref={folderMenu.containerRef}>
                   <button
@@ -1273,7 +1314,9 @@ export function CoworkView({
                     !isTauri ||
                     !activeProfile ||
                     isGeneratingPlan ||
-                    goalDraft.trim().length === 0
+                    attachmentState.busy ||
+                    (goalDraft.trim().length === 0 &&
+                      attachmentState.attachments.length === 0)
                   }
                   title="Plan this task (⌘/Ctrl + Enter)"
                 >
@@ -1532,6 +1575,12 @@ export function CoworkView({
                 <p className="cw-taskhead-rules">
                   <span>Rules</span> {activeTask.constraints}
                 </p>
+              )}
+              {(activeTask.attachments?.length ?? 0) > 0 && (
+                <AttachmentChips
+                  attachments={activeTask.attachments ?? []}
+                  compact
+                />
               )}
               {!isPlanPhase && totalStepsCount > 0 && (
                 <div

@@ -62,6 +62,7 @@ import type {
   UiSettings,
   ApiProviderStatusDto,
   AppInfoDto,
+  AttachmentDto,
   ChatMessageDto,
   ChatTurn,
   CitationChunk,
@@ -467,6 +468,7 @@ export function App() {
         const payloadMessages: ChatMessageDto[] = messages.map((m) => ({
           role: m.role,
           content: m.content,
+          attachments: m.attachments ?? [],
         }));
         const proposals = await suggestLearnings({
           profile: selectedProfile ?? "",
@@ -755,6 +757,7 @@ export function App() {
         id: `loaded-${sessionId}-${idx}`,
         role: m.role,
         content: m.content,
+        attachments: m.attachments ?? [],
         createdAt: now + idx,
       }));
       setMessages(turns);
@@ -853,22 +856,26 @@ export function App() {
     }
   }, [isTauri]);
 
-  const handleSendMessage = async (content: string) => {
+  const handleSendMessage = async (
+    content: string,
+    attachments: AttachmentDto[] = []
+  ) => {
     if (!isTauri || isSending) return;
 
     const trimmed = content.trim();
-    if (!trimmed) return;
+    if (!trimmed && attachments.length === 0) return;
 
     const now = Date.now();
     const userTurn: ChatTurn = {
       id: `user-${now}-${Math.random().toString(36).slice(2, 7)}`,
       role: "user",
       content: trimmed,
+      attachments: attachments.length > 0 ? attachments : undefined,
       createdAt: now,
     };
 
     // 1. Local slash command: /sql <query> (0 LLM tokens)
-    if (trimmed === "/sql" || trimmed.startsWith("/sql ")) {
+    if (attachments.length === 0 && (trimmed === "/sql" || trimmed.startsWith("/sql "))) {
       const sqlQuery = trimmed.slice(4).trim();
       if (!sqlQuery) {
         setChatError("Usage: /sql <SQL query>");
@@ -899,7 +906,7 @@ export function App() {
     }
 
     // 2. Local slash command: /search <query> (0 LLM tokens)
-    if (trimmed === "/search" || trimmed.startsWith("/search ")) {
+    if (attachments.length === 0 && (trimmed === "/search" || trimmed.startsWith("/search "))) {
       const searchQuery = trimmed.slice(7).trim();
       if (!searchQuery) {
         setChatError("Usage: /search <query>");
@@ -933,7 +940,7 @@ export function App() {
     }
 
     // 3. Local slash command: /learn <title> | <content> (0 LLM tokens)
-    if (trimmed === "/learn" || trimmed.startsWith("/learn ")) {
+    if (attachments.length === 0 && (trimmed === "/learn" || trimmed.startsWith("/learn "))) {
       const rest = trimmed.slice(6).trim();
       const sepIdx = rest.indexOf("|");
       const title = sepIdx >= 0 ? rest.slice(0, sepIdx).trim() : "";
@@ -977,7 +984,8 @@ export function App() {
     }
 
     const isResearchCmd =
-      trimmed === "/research" || trimmed.startsWith("/research ");
+      attachments.length === 0 &&
+      (trimmed === "/research" || trimmed.startsWith("/research "));
     if (isResearchCmd) {
       const { source } = parseResearchArgs(trimmed.slice(9));
       if (!source) {
@@ -1095,6 +1103,7 @@ export function App() {
           role: m.role,
           content:
             idx === historyWithUser.length - 1 ? finalUserPrompt : m.content,
+          attachments: m.attachments ?? [],
         })
       );
 
@@ -1102,8 +1111,10 @@ export function App() {
       let createdInitialTitle: string | null = null;
       if (!sessionId && selectedProfile) {
         try {
+          const rawTitle =
+            trimmed || attachments[0]?.name || "Attachment";
           const title =
-            trimmed.length > 48 ? `${trimmed.slice(0, 45)}…` : trimmed;
+            rawTitle.length > 48 ? `${rawTitle.slice(0, 45)}…` : rawTitle;
           sessionId = await createSession(selectedProfile, title);
           createdInitialTitle = title;
           setActiveSessionId(sessionId);
@@ -1858,7 +1869,9 @@ export function App() {
             onSelectModel={setModelOverride}
             onSelectEffort={setEffortOverride}
             onToggleRag={setUseRag}
-            onSend={(text) => void handleSendMessage(text)}
+            onSend={(text, attachments) =>
+              void handleSendMessage(text, attachments)
+            }
             onStop={() => void handleStopStreaming()}
             onClear={handleClearChat}
             onDismissError={() => setChatError(null)}

@@ -19,6 +19,12 @@ import { Icon, type IconName } from "./Icon";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { ModelPicker, formatModelShortName } from "./ModelPicker";
 import { API_PROVIDERS, ProviderIcon, ProviderPicker } from "./ProviderPicker";
+import {
+  AttachmentButton,
+  AttachmentChips,
+  MAX_ATTACHMENTS,
+  useAttachments,
+} from "./Attachments";
 
 interface ResearchViewProps {
   profile: string | null;
@@ -146,6 +152,7 @@ export function ResearchView({
   const [copied, setCopied] = useState(false);
   const mountedRef = useRef(true);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const attachmentState = useAttachments(profile, isTauri);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -203,7 +210,7 @@ export function ResearchView({
     isTauri &&
     !running &&
     !isStrictProfile &&
-    question.trim().length > 0 &&
+    (question.trim().length > 0 || attachmentState.attachments.length > 0) &&
     Boolean(status?.searchProvider);
 
   const hasWorkspace = running || progress.subs.length > 0 || result !== null || error !== null;
@@ -211,7 +218,10 @@ export function ResearchView({
   const run = async () => {
     if (!canRun) return;
     const trimmed = question.trim();
-    setActiveQuestion(trimmed);
+    const attachments = attachmentState.attachments;
+    setActiveQuestion(
+      trimmed || attachments[0]?.name || "Attached files"
+    );
     setRunning(true);
     setProgress(EMPTY);
     setResult(null);
@@ -224,6 +234,7 @@ export function ResearchView({
           question: trimmed,
           providerOverride: providerDraft || undefined,
           modelOverride: modelDraft && modelDraft !== "auto" ? modelDraft : undefined,
+          attachments,
         },
         (ev) => setProgress((p) => reduce(p, ev))
       );
@@ -242,6 +253,7 @@ export function ResearchView({
     setError(null);
     setSavedPath(null);
     setActiveQuestion("");
+    attachmentState.clearAttachments();
     window.setTimeout(() => inputRef.current?.focus(), 0);
   };
 
@@ -315,11 +327,29 @@ export function ResearchView({
               void run();
             }}
           >
+            <AttachmentChips
+              attachments={attachmentState.attachments}
+              previews={attachmentState.previews}
+              onRemove={attachmentState.removeAttachment}
+            />
+            {attachmentState.error && (
+              <div className="attachment-error" role="alert">
+                <span>{attachmentState.error}</span>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => attachmentState.setError(null)}
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
             <textarea
               ref={inputRef}
               className="rs-composer-input"
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
+              onPaste={(e) => attachmentState.handlePaste(e)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                   e.preventDefault();
@@ -333,6 +363,16 @@ export function ResearchView({
             />
             <div className="rs-composer-bar">
               <div className="rs-composer-controls">
+                <AttachmentButton
+                  label=""
+                  onFiles={(files) => void attachmentState.addFiles(files)}
+                  disabled={
+                    !isTauri ||
+                    running ||
+                    attachmentState.busy ||
+                    attachmentState.attachments.length >= MAX_ATTACHMENTS
+                  }
+                />
                 <ProviderPicker
                   providers={providers}
                   apiProviders={apiProviders}
@@ -425,6 +465,7 @@ export function ResearchView({
         </header>
 
         <h1 className="rs-active-question">{activeQuestion || question}</h1>
+        <AttachmentChips attachments={attachmentState.attachments} compact />
 
         {error && (
           <div className="install-alert is-error" role="alert">

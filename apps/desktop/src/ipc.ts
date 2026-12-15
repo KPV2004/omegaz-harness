@@ -14,6 +14,7 @@ import type {
   UiSettings,
   ApiProviderStatusDto,
   AppInfoDto,
+  AttachmentDto,
   AskRequestDto,
   AskResponseDto,
   AutoTitleDto,
@@ -83,6 +84,20 @@ export function formatIpcError(err: unknown): string {
   } catch {
     return "Unknown IPC error";
   }
+}
+
+export async function saveAttachment(
+  profile: string,
+  name: string,
+  mime: string,
+  dataBase64: string
+): Promise<AttachmentDto> {
+  return invoke<AttachmentDto>("save_attachment", {
+    profile,
+    name,
+    mime,
+    dataBase64,
+  });
 }
 
 export async function getAppInfo(): Promise<AppInfoDto> {

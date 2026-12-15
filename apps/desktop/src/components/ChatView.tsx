@@ -30,10 +30,17 @@ import type {
   ProfileSummaryDto,
   ToolOutputDto,
   PermissionAnswer,
+  AttachmentDto,
 } from "../types";
 import { Icon } from "./Icon";
 import { PatchContext, StreamingContext } from "./DiffBlock";
 import { WorkspacePicker } from "./WorkspacePicker";
+import {
+  AttachmentButton,
+  AttachmentChips,
+  MAX_ATTACHMENTS,
+  useAttachments,
+} from "./Attachments";
 import {
   ActivityLog,
   ThinkingIndicator,
@@ -135,7 +142,7 @@ interface ChatViewProps {
   onSelectModel: (model: string | null) => void;
   onSelectEffort: (effort: string | null) => void;
   onToggleRag: (next: boolean) => void;
-  onSend: (text: string) => void;
+  onSend: (text: string, attachments: AttachmentDto[]) => void;
   onStop: () => void;
   onClear: () => void;
   onDismissError: () => void;
@@ -293,6 +300,7 @@ export function ChatView({
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
   const messagesRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const attachmentState = useAttachments(activeProfile?.name ?? null, isTauri);
 
   // Inline /learn save state
   const [savingTurnId, setSavingTurnId] = useState<string | null>(null);
@@ -708,11 +716,13 @@ export function ChatView({
 
   const handleSubmit = () => {
     const trimmed = draft.trim();
-    if (!trimmed || isSending || !isTauri) return;
+    const attachments = attachmentState.attachments;
+    if ((!trimmed && attachments.length === 0) || isSending || !isTauri) return;
     setDraft("");
     setCursorPos(0);
     setDismissedPopoverDraft(null);
-    onSend(trimmed);
+    onSend(trimmed, attachments);
+    attachmentState.clearAttachments();
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1176,6 +1186,7 @@ export function ChatView({
                   <article key={turn.id} className="chat-turn is-user">
                     <div className="chat-user-col">
                       <div className="chat-bubble-user">{turn.content}</div>
+                      <AttachmentChips attachments={turn.attachments ?? []} compact />
                       {turn.redactions && turn.redactions > 0 ? (
                         <div
                           className="privacy-redaction-pill"
@@ -2004,10 +2015,28 @@ export function ChatView({
           )}
 
           <div className="composer-box">
+            <AttachmentChips
+              attachments={attachmentState.attachments}
+              previews={attachmentState.previews}
+              onRemove={attachmentState.removeAttachment}
+            />
+            {attachmentState.error && (
+              <div className="attachment-error" role="alert">
+                <span>{attachmentState.error}</span>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => attachmentState.setError(null)}
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
             <textarea
               ref={textareaRef}
               className="composer-textarea"
               value={draft}
+              onPaste={(e) => attachmentState.handlePaste(e)}
               onChange={(e) => {
                 setDraft(e.target.value);
                 setCursorPos(e.target.selectionStart ?? e.target.value.length);
@@ -2027,7 +2056,7 @@ export function ChatView({
               onKeyDown={handleKeyDown}
               placeholder={
                 isTauri
-                  ? "Ask omegaZ… Type / for commands or @ for mods & files"
+                  ? "Ask omegaZ… Type / for commands, @ for files, or paste an image"
                   : "Tauri runtime required to send messages"
               }
               disabled={!isTauri || isSending}
@@ -2035,6 +2064,16 @@ export function ChatView({
             />
           <div className="composer-actions">
             <div className="composer-selectors">
+              <AttachmentButton
+                label=""
+                onFiles={(files) => void attachmentState.addFiles(files)}
+                disabled={
+                  !isTauri ||
+                  isSending ||
+                  attachmentState.busy ||
+                  attachmentState.attachments.length >= MAX_ATTACHMENTS
+                }
+              />
               <ProviderPicker
                 providers={providers}
                 apiProviders={apiProviders}
@@ -2115,7 +2154,12 @@ export function ChatView({
                 type="button"
                 className="composer-send-btn"
                 onClick={handleSubmit}
-                disabled={!isTauri || draft.trim().length === 0}
+                disabled={
+                  !isTauri ||
+                  attachmentState.busy ||
+                  (draft.trim().length === 0 &&
+                    attachmentState.attachments.length === 0)
+                }
                 aria-label="Send message"
                 title="Send message (Enter)"
               >
