@@ -93,15 +93,25 @@ impl OllamaProvider {
             req_messages.push(OllamaMessage {
                 role: "system",
                 content: system_prompt,
+                images: Vec::new(),
             });
         }
         for msg in messages {
+            let images = if matches!(msg.role, Role::User) {
+                msg.images
+                    .iter()
+                    .map(|img| img.data_base64.as_str())
+                    .collect()
+            } else {
+                Vec::new()
+            };
             req_messages.push(OllamaMessage {
                 role: match msg.role {
                     Role::User => "user",
                     Role::Assistant => "assistant",
                 },
                 content: msg.content.as_str(),
+                images,
             });
         }
 
@@ -135,6 +145,8 @@ struct OllamaRequest<'a> {
 struct OllamaMessage<'a> {
     role: &'a str,
     content: &'a str,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    images: Vec<&'a str>,
 }
 
 #[derive(Deserialize)]
@@ -298,7 +310,8 @@ mod tests {
     #[test]
     fn builds_ollama_request_payload() {
         let p = OllamaProvider::with_host(Some("http://localhost:11434".into()), "auto".into());
-        let msgs = vec![Message {
+        let mut msgs = vec![Message {
+            images: Vec::new(),
             role: Role::User,
             content: "hello".into(),
         }];
@@ -310,6 +323,15 @@ mod tests {
         assert_eq!(val["messages"][0]["content"], "be helpful");
         assert_eq!(val["messages"][1]["role"], "user");
         assert_eq!(val["messages"][1]["content"], "hello");
+        assert!(val["messages"][1].get("images").is_none());
+
+        msgs[0].images.push(super::super::MessageImage {
+            media_type: "image/png".into(),
+            data_base64: "QUJD".into(),
+        });
+        let req = OllamaProvider::build_request(&p.model, "be helpful", &msgs, false);
+        let val = serde_json::to_value(&req).unwrap();
+        assert_eq!(val["messages"][1]["images"][0], "QUJD");
     }
 
     #[test]

@@ -211,6 +211,7 @@ where
 
         if let Some(call) = parse_tool_call(&reply.text) {
             history.push(Message {
+                images: Vec::new(),
                 role: Role::Assistant,
                 content: reply.text,
             });
@@ -232,6 +233,7 @@ where
                 steps.push(agent_step);
 
                 history.push(Message {
+                    images: Vec::new(),
                     role: Role::User,
                     content: format!(
                         "<tool_result name=\"{}\" status=\"error\">{}</tool_result>",
@@ -273,6 +275,7 @@ where
                 on_step(&agent_step);
                 steps.push(agent_step);
                 history.push(Message {
+                    images: Vec::new(),
                     role: Role::User,
                     content: format!(
                         "<tool_result name=\"{}\" status=\"blocked\">{}</tool_result>",
@@ -299,6 +302,7 @@ where
                 steps.push(agent_step);
 
                 history.push(Message {
+                    images: Vec::new(),
                     role: Role::User,
                     content: format!(
                         "<tool_result name=\"{}\" status=\"denied\">{}</tool_result>",
@@ -335,6 +339,7 @@ where
                         config.max_tool_output_chars,
                     );
                     history.push(Message {
+                        images: Vec::new(),
                         role: Role::User,
                         content: format!(
                             "<tool_result name=\"{}\">{}</tool_result>",
@@ -360,6 +365,7 @@ where
                     steps.push(agent_step);
 
                     history.push(Message {
+                        images: Vec::new(),
                         role: Role::User,
                         content: format!(
                             "<tool_result name=\"{}\" status=\"error\">{}</tool_result>",
@@ -370,6 +376,7 @@ where
             }
         } else {
             history.push(Message {
+                images: Vec::new(),
                 role: Role::Assistant,
                 content: reply.text.clone(),
             });
@@ -449,6 +456,7 @@ mod tests {
         }]);
 
         let mut history = vec![Message {
+            images: Vec::new(),
             role: Role::User,
             content: "Please run say_hi".to_string(),
         }];
@@ -494,6 +502,7 @@ mod tests {
         }]);
 
         let mut history = vec![Message {
+            images: Vec::new(),
             role: Role::User,
             content: "Run danger_op".to_string(),
         }];
@@ -578,6 +587,7 @@ mod tests {
             require_approval: false,
         }]);
         let mut history = vec![Message {
+            images: Vec::new(),
             role: Role::User,
             content: "go".to_string(),
         }];
@@ -618,6 +628,7 @@ mod tests {
             require_approval: false,
         }]);
         let mut history = vec![Message {
+            images: Vec::new(),
             role: Role::User,
             content: "go".to_string(),
         }];
@@ -718,6 +729,7 @@ mod tests {
         }]);
 
         let mut history = vec![Message {
+            images: Vec::new(),
             role: Role::User,
             content: "Run echo_step".to_string(),
         }];

@@ -291,10 +291,12 @@ mod tests {
     fn build_auto_learn_prompt_includes_schema_and_messages() {
         let messages = vec![
             crate::llm::Message {
+                images: Vec::new(),
                 role: crate::llm::Role::User,
                 content: "How do we avoid duplicate FTS5 rows?".to_string(),
             },
             crate::llm::Message {
+                images: Vec::new(),
                 role: crate::llm::Role::Assistant,
                 content: "Delete by path before inserting into docs_fts.".to_string(),
             },

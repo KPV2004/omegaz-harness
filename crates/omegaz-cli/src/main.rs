@@ -197,6 +197,7 @@ async fn main() -> Result<()> {
 
             let provider = llm::create_provider(&profile)?;
             let messages = vec![Message {
+                images: Vec::new(),
                 role: Role::User,
                 content: redacted_prompt,
             }];
@@ -451,6 +452,7 @@ async fn main() -> Result<()> {
             let provider = llm::create_provider(&profile)?;
             let system_prompt = "You are omegaZ (Ωz), a careful research assistant. Answer using only the provided numbered sources and cite them inline as [1], [2], etc.";
             let messages = vec![Message {
+                images: Vec::new(),
                 role: Role::User,
                 content: citation_prompt,
             }];

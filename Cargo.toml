@@ -14,6 +14,7 @@ edition = "2024"
 [workspace.dependencies]
 anyhow = "1"
 async-trait = "0.1"
+base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
 directories = "6"
 eventsource-stream = "0.2"

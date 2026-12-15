@@ -113,6 +113,7 @@ pub async fn run_repl(
                 }
 
                 history.push(Message {
+                    images: Vec::new(),
                     role: Role::User,
                     content: redacted_line,
                 });

@@ -27,6 +27,10 @@ use omegaz_core::usage::{
 };
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
+
+use crate::attachments::{
+    self, AttachmentDto, MAX_ATTACHMENT_TEXT_CHARS, MAX_ATTACHMENTS_PER_MESSAGE,
+};
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
@@ -86,6 +90,8 @@ pub struct ModSummaryDto {
 pub struct ChatMessageDto {
     pub role: String,
     pub content: String,
+    #[serde(default)]
+    pub attachments: Vec<AttachmentDto>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -365,6 +371,8 @@ pub struct CreateCoworkTaskDto {
     /// false = work directly in the workspace (default: sandbox copy)
     #[serde(default)]
     pub sandbox: Option<bool>,
+    #[serde(default)]
+    pub attachments: Vec<AttachmentDto>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -780,7 +788,9 @@ fn load_session_messages_in_home(
     let (active_name, _profile) = resolve_profile(home, profile_name)?;
     let db_path = home.join("profiles").join(&active_name).join("sessions.db");
     let store = SessionStore::open(&db_path).map_err(|e| e.to_string())?;
-    let msgs = store.load_messages(session_id).map_err(|e| e.to_string())?;
+    let msgs = store
+        .load_messages_with_attachments(session_id)
+        .map_err(|e| e.to_string())?;
     Ok(msgs
         .into_iter()
         .map(|m| ChatMessageDto {
@@ -789,6 +799,8 @@ fn load_session_messages_in_home(
                 Role::Assistant => "assistant".to_string(),
             },
             content: m.content,
+            attachments: serde_json::from_str::<Vec<AttachmentDto>>(&m.attachments_json)
+                .unwrap_or_default(),
         })
         .collect())
 }
@@ -1130,6 +1142,7 @@ struct PreparedAskTurn {
     registry: ToolRegistry,
     messages: Vec<Message>,
     latest_user_message: Option<String>,
+    latest_user_attachments_json: String,
     total_redactions: usize,
     rag_hits: Vec<RagHit>,
     provider: Box<dyn LlmProvider>,
@@ -1198,27 +1211,96 @@ async fn prepare_ask_turn(
 
     let mut total_redactions: usize = 0;
     let mut messages = Vec::with_capacity(req.messages.len());
+    let is_cli_agent = llm::provider_runs_own_tools(&profile.provider);
+    let mut latest_user_message: Option<String> = None;
+    let mut latest_user_attachments_json = "[]".to_string();
+    let mut attachment_text_budget = MAX_ATTACHMENT_TEXT_CHARS;
     for msg in req.messages {
         let role = match msg.role.as_str() {
             "user" => Role::User,
             "assistant" => Role::Assistant,
             other => return Err(format!("Unsupported message role '{other}'")),
         };
-        let content = if matches!(role, Role::User) {
+        let mut content = if matches!(role, Role::User) {
             let (redacted, count) = privacy::redact_secrets(&msg.content);
             total_redactions += count;
             redacted
         } else {
             msg.content
         };
-        messages.push(Message { role, content });
+        let mut images = Vec::new();
+        if matches!(role, Role::User) {
+            let original_content = content.clone();
+            if !msg.attachments.is_empty() {
+                if msg.attachments.len() > MAX_ATTACHMENTS_PER_MESSAGE {
+                    return Err(format!(
+                        "too many attachments (max {MAX_ATTACHMENTS_PER_MESSAGE} per message)"
+                    ));
+                }
+                let mut notes = String::new();
+                for att in &msg.attachments {
+                    if att.is_image() {
+                        let path = attachments::resolve_attachment_path(home, &active_name, att)?;
+                        if is_cli_agent {
+                            notes.push_str(&format!(
+                                "\n[Attached image: {} — {}]",
+                                att.name,
+                                path.display()
+                            ));
+                        } else {
+                            let data =
+                                attachments::read_attachment_base64(home, &active_name, att)?;
+                            let media_type = if att.mime.starts_with("image/") {
+                                att.mime.clone()
+                            } else {
+                                "image/png".to_string()
+                            };
+                            images.push(llm::MessageImage {
+                                media_type,
+                                data_base64: data,
+                            });
+                            notes.push_str(&format!("\n[Attached image: {}]", att.name));
+                        }
+                    } else {
+                        let text = attachments::read_attachment_text(
+                            home,
+                            &active_name,
+                            att,
+                            attachment_text_budget.min(MAX_ATTACHMENT_TEXT_CHARS),
+                        )?;
+                        attachment_text_budget =
+                            attachment_text_budget.saturating_sub(text.chars().count());
+                        if is_cli_agent {
+                            let path =
+                                attachments::resolve_attachment_path(home, &active_name, att)?;
+                            notes.push_str(&format!(
+                                "\n\n[Attached file: {} — {}]\n{}\n[/Attached file]",
+                                att.name,
+                                path.display(),
+                                text
+                            ));
+                        } else {
+                            notes.push_str(&format!(
+                                "\n\n[Attached file: {}]\n{}\n[/Attached file]",
+                                att.name, text
+                            ));
+                        }
+                    }
+                }
+                if !notes.is_empty() {
+                    content.push_str(&notes);
+                }
+            }
+            latest_user_message = Some(original_content);
+            latest_user_attachments_json =
+                serde_json::to_string(&msg.attachments).unwrap_or_else(|_| "[]".to_string());
+        }
+        messages.push(Message {
+            role,
+            content,
+            images,
+        });
     }
-
-    let latest_user_message = messages
-        .iter()
-        .rev()
-        .find(|m| matches!(m.role, Role::User))
-        .map(|m| m.content.clone());
 
     let rag_hits = if req.use_rag {
         let last_user_query = latest_user_message.as_deref().unwrap_or("");
@@ -1279,6 +1361,7 @@ async fn prepare_ask_turn(
         registry,
         messages,
         latest_user_message,
+        latest_user_attachments_json,
         total_redactions,
         rag_hits,
         provider,
@@ -1333,7 +1416,12 @@ fn finalize_ask_turn(
         let store = SessionStore::open(&db_path).map_err(|e| e.to_string())?;
         if let Some(user_text) = prepared.latest_user_message.as_deref() {
             store
-                .append_message(sid, Role::User, user_text)
+                .append_message_with_attachments(
+                    sid,
+                    Role::User,
+                    user_text,
+                    &prepared.latest_user_attachments_json,
+                )
                 .map_err(|e| e.to_string())?;
         }
         store
@@ -1697,6 +1785,7 @@ pub async fn compare_providers(req: CompareRequestDto) -> Result<Vec<CompareResu
             };
 
             let messages = [Message {
+                images: Vec::new(),
                 role: Role::User,
                 content: prompt_clone,
             }];
@@ -2036,7 +2125,11 @@ pub async fn suggest_learnings(req: SuggestLearningsDto) -> Result<Vec<LearningP
         } else {
             msg.content
         };
-        msgs.push(Message { role, content });
+        msgs.push(Message {
+            images: Vec::new(),
+            role,
+            content,
+        });
     }
 
     let provider_settings = cfg.providers.get(&profile.provider);
@@ -2049,6 +2142,7 @@ pub async fn suggest_learnings(req: SuggestLearningsDto) -> Result<Vec<LearningP
         .chat(
             system,
             &[Message {
+                images: Vec::new(),
                 role: Role::User,
                 content: prompt,
             }],
@@ -2273,6 +2367,7 @@ pub async fn auto_title_session(req: AutoTitleDto) -> Result<String, String> {
         .chat(
             system,
             &[Message {
+                images: Vec::new(),
                 role: Role::User,
                 content: prompt,
             }],
@@ -2607,6 +2702,11 @@ pub async fn create_cowork_task(req: CreateCoworkTaskDto) -> Result<CoworkTask, 
         return Err(patch::too_broad_workspace_message(Path::new(&workspace)));
     }
 
+    let task_attachments = req.attachments.clone();
+    for att in &task_attachments {
+        attachments::resolve_attachment_path(&home, &active_name, att)?;
+    }
+
     let cwd_path = PathBuf::from(&workspace);
     let cwd_opt = cwd_path.is_dir().then_some(cwd_path.as_path());
     let cleaned_effort = normalize_effort_override(req.effort.as_deref());
@@ -2615,7 +2715,29 @@ pub async fn create_cowork_task(req: CreateCoworkTaskDto) -> Result<CoworkTask, 
     let provider = llm::create_provider_in_dir(&profile, effective_settings.as_ref(), cwd_opt)
         .map_err(|e| e.to_string())?;
 
-    let plan_prompt = cowork::build_plan_prompt(&redacted_goal, &workspace, &redacted_constraints);
+    let mut plan_prompt = cowork::build_plan_prompt_with_attachments(
+        &redacted_goal,
+        &workspace,
+        &redacted_constraints,
+        &task_attachments,
+    );
+    let is_cli_planner = llm::provider_runs_own_tools(&profile.provider);
+    let mut planner_images = Vec::new();
+    for att in &task_attachments {
+        if att.is_image() && !is_cli_planner {
+            let data = attachments::read_attachment_base64(&home, &active_name, att)?;
+            planner_images.push(llm::MessageImage {
+                media_type: if att.mime.starts_with("image/") {
+                    att.mime.clone()
+                } else {
+                    "image/png".to_string()
+                },
+                data_base64: data,
+            });
+        } else if att.is_image() {
+            plan_prompt.push_str(&format!("\n[Attached image: {} — {}]", att.name, att.path));
+        }
+    }
     let system = "You are omegaZ (Ωz) Cowork planner. Break the goal into concrete, actionable steps and return ONLY a JSON array of step titles.";
     let started = Instant::now();
     let reply = provider
@@ -2624,6 +2746,7 @@ pub async fn create_cowork_task(req: CreateCoworkTaskDto) -> Result<CoworkTask, 
             &[Message {
                 role: Role::User,
                 content: plan_prompt,
+                images: planner_images,
             }],
         )
         .await
@@ -2655,6 +2778,7 @@ pub async fn create_cowork_task(req: CreateCoworkTaskDto) -> Result<CoworkTask, 
         goal: redacted_goal,
         workspace,
         constraints: redacted_constraints,
+        attachments: task_attachments,
         provider: profile.provider,
         model: profile.model,
         autonomy: req.autonomy.unwrap_or(CoworkAutonomy::Sandbox),
@@ -2775,6 +2899,37 @@ pub(crate) async fn execute_cowork_step(
         }
         task.sandbox.as_ref().map(|s| PathBuf::from(&s.work_dir))
     };
+    // Bring task attachments into the sandbox once and keep them out of the changeset.
+    if let Some(work) = &sandbox_dir
+        && !task.attachments.is_empty()
+    {
+        let needs_copy = task.attachments.iter().any(|att| {
+            let path = Path::new(&att.path);
+            !path.starts_with(work) || !path.is_file()
+        });
+        if needs_copy {
+            let sandbox = crate::cowork_review::sandbox_for(&home, &task.id);
+            if let Err(e) = sandbox.add_exclude(".omegaz/attachments/") {
+                return emit_err(format!("เพิ่ม exclude ของ attachment ใน sandbox ไม่ได้: {e:#}"));
+            }
+            let dest_dir = work.join(".omegaz").join("attachments");
+            let copied = match attachments::copy_attachments_into_dir(
+                &home,
+                &active_name,
+                &task.attachments,
+                &dest_dir,
+            ) {
+                Ok(paths) => paths,
+                Err(e) => return emit_err(e),
+            };
+            for (att, path) in task.attachments.iter_mut().zip(copied) {
+                att.path = path.display().to_string();
+            }
+            if let Err(e) = store.upsert_task(&task) {
+                return emit_err(e.to_string());
+            }
+        }
+    }
     let cwd_path = sandbox_dir
         .clone()
         .unwrap_or_else(|| real_workspace.clone());
@@ -2813,7 +2968,7 @@ pub(crate) async fn execute_cowork_step(
     }
     let _ = emit(CoworkStepEvent::StepUpdated(task.clone()));
 
-    let step_prompt = match &sandbox_dir {
+    let mut step_prompt = match &sandbox_dir {
         Some(dir) => {
             let mut view = task.clone();
             view.workspace = dir.display().to_string();
@@ -2821,6 +2976,40 @@ pub(crate) async fn execute_cowork_step(
         }
         None => cowork::build_step_prompt(&task, step_index),
     };
+    let is_cli_agent = llm::provider_runs_own_tools(&profile.provider);
+    let mut step_images = Vec::new();
+    if !is_cli_agent {
+        for att in &task.attachments {
+            if att.is_image() {
+                let data = match attachments::read_attachment_base64(&home, &active_name, att) {
+                    Ok(data) => data,
+                    Err(e) => return emit_err(e),
+                };
+                step_images.push(llm::MessageImage {
+                    media_type: if att.mime.starts_with("image/") {
+                        att.mime.clone()
+                    } else {
+                        "image/png".to_string()
+                    },
+                    data_base64: data,
+                });
+            } else if sandbox_dir.is_none() {
+                let text = match attachments::read_attachment_text(
+                    &home,
+                    &active_name,
+                    att,
+                    MAX_ATTACHMENT_TEXT_CHARS,
+                ) {
+                    Ok(text) => text,
+                    Err(e) => return emit_err(e),
+                };
+                step_prompt.push_str(&format!(
+                    "\n\n[Attached file: {}]\n{}\n[/Attached file]",
+                    att.name, text
+                ));
+            }
+        }
+    }
     let mut system = String::from(
         "You are omegaZ (Ωz) Cowork agent executing a step of an approved plan. Stay strictly within the workspace and constraints, follow all steering instructions, and report clear, concise results in Markdown.",
     );
@@ -2900,6 +3089,7 @@ pub(crate) async fn execute_cowork_step(
             let mut history = vec![Message {
                 role: Role::User,
                 content: step_prompt,
+                images: step_images,
             }];
             agent::run_agent_turn_observed(
                 provider.as_ref(),
@@ -2943,6 +3133,7 @@ pub(crate) async fn execute_cowork_step(
                     &[Message {
                         role: Role::User,
                         content: step_prompt,
+                        images: step_images,
                     }],
                     &mut on_chunk,
                     &mut on_activity,
@@ -3531,6 +3722,73 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[tokio::test]
+    async fn prepare_ask_turn_attaches_file_text_and_image_parts() {
+        use base64::Engine as _;
+        let home = unique_temp_dir("ask_attach");
+        let mut cfg = Config::default_template();
+        let personal = cfg.profiles.get_mut("personal").unwrap();
+        personal.provider = "ollama".into();
+        personal.model = "llama3.2".into();
+        config::save_config(&home, &cfg).unwrap();
+        let file = attachments::save_attachment_in_home(
+            &home,
+            "personal",
+            "notes.txt",
+            "text/plain",
+            &base64::engine::general_purpose::STANDARD.encode(b"HELLO_FROM_FILE"),
+        )
+        .unwrap();
+        let image = attachments::save_attachment_in_home(
+            &home,
+            "personal",
+            "shot.png",
+            "image/png",
+            &base64::engine::general_purpose::STANDARD.encode([137u8, 80, 78, 71]),
+        )
+        .unwrap();
+        let req = AskRequestDto {
+            profile: "personal".into(),
+            mod_name: None,
+            provider_override: None,
+            model_override: None,
+            effort_override: None,
+            use_rag: false,
+            session_id: None,
+            workspace: None,
+            messages: vec![ChatMessageDto {
+                role: "user".into(),
+                content: "check".into(),
+                attachments: vec![file, image],
+            }],
+        };
+        let prepared = prepare_ask_turn(&home, req, None).await.unwrap();
+        assert!(prepared.messages[0].content.contains("HELLO_FROM_FILE"));
+        assert_eq!(prepared.messages[0].images.len(), 1);
+        assert_eq!(prepared.messages[0].images[0].media_type, "image/png");
+        assert!(prepared.latest_user_attachments_json.contains("notes.txt"));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn session_attachments_roundtrip_through_commands() {
+        let dir = unique_temp_dir("session_attachments");
+        config::init_config(&dir).expect("init_config");
+        let db_path = dir.join("profiles").join("personal").join("sessions.db");
+        let store = SessionStore::open(&db_path).expect("open");
+        store
+            .create_session("sess-att", "personal", "Attached")
+            .unwrap();
+        let json = r#"[{"id":"id1","name":"notes.md","path":"/tmp/notes.md","mime":"text/markdown","kind":"file","size":12}]"#;
+        store
+            .append_message_with_attachments("sess-att", Role::User, "Look", json)
+            .unwrap();
+        let loaded = load_session_messages_in_home(&dir, "personal", "sess-att").unwrap();
+        assert_eq!(loaded[0].attachments.len(), 1);
+        assert_eq!(loaded[0].attachments[0].name, "notes.md");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn parse_git_short_status_and_truncate_diff() {
         let raw = " M Cargo.toml\n?? new_file.rs\nA  added.rs\n";
@@ -4104,6 +4362,7 @@ require_approval = true
             goal: "Refactor database layer".to_string(),
             workspace: dir.display().to_string(),
             constraints: "Do not break public API".to_string(),
+            attachments: Vec::new(),
             provider: "agy-cli".to_string(),
             model: "auto".to_string(),
             autonomy: CoworkAutonomy::Sandbox,

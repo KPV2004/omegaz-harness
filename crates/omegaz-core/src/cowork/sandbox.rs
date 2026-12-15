@@ -150,6 +150,23 @@ impl Sandbox {
         self.work_dir().is_dir() && self.git_dir().is_dir()
     }
 
+    /// Hide an input folder (e.g. copied attachments) from the sandbox changeset.
+    pub fn add_exclude(&self, pattern: &str) -> Result<()> {
+        let info = self.git_dir().join("info");
+        fs::create_dir_all(&info)?;
+        let exclude = info.join("exclude");
+        let mut text = fs::read_to_string(&exclude).unwrap_or_default();
+        if !text.lines().any(|line| line.trim() == pattern) {
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(pattern);
+            text.push('\n');
+            fs::write(&exclude, text)?;
+        }
+        Ok(())
+    }
+
     /// Copy `workspace` into a fresh sandbox and record the baseline.
     pub fn create(&self, workspace: &Path) -> Result<SandboxInfo> {
         if !workspace.is_dir() {
@@ -830,6 +847,22 @@ mod tests {
         );
         assert_eq!(sbx.baseline_file("new.txt").unwrap(), None);
         assert!(sbx.baseline_file("../escape").is_err());
+    }
+
+    #[test]
+    fn added_exclude_hides_attachment_inputs_from_changeset() {
+        let (ws, sb) = setup("exclude-att");
+        sb.create(&ws).unwrap();
+        sb.add_exclude(".omegaz/attachments/").unwrap();
+        let dir = sb.work_dir().join(".omegaz/attachments");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("notes.md"), "input").unwrap();
+        assert!(
+            sb.changes().unwrap().is_empty(),
+            "attachments must not show up as project changes"
+        );
+        let _ = fs::remove_dir_all(&ws);
+        let _ = sb.remove();
     }
 
     #[test]

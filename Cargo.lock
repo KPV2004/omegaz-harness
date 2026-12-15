@@ -3007,6 +3007,7 @@ dependencies = [
 name = "omegaz-desktop"
 version = "0.5.4"
 dependencies = [
+ "base64 0.22.1",
  "omegaz-core",
  "serde",
  "serde_json",

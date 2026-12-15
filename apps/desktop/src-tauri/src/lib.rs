@@ -1,3 +1,4 @@
+mod attachments;
 mod commands;
 mod cowork_files;
 mod cowork_review;
@@ -76,6 +77,7 @@ pub fn run() {
             knowledge::knowledge_add_paths,
             knowledge::knowledge_delete,
             knowledge::knowledge_pull_embed_model,
+            attachments::save_attachment,
             commands::ask_llm,
             commands::ask_llm_stream,
             commands::cancel_stream,
