@@ -13484,6 +13484,23 @@ button.kb-chip-project:hover {
   margin: 6px 0 0;
 }
 
+/* Cowork and Research composers have no outer padding: keep chips/errors inset
+   from the rounded border just like their textarea content. */
+.cw-composer > .attachment-chips,
+.rs-composer > .attachment-chips {
+  margin: 12px 14px 0;
+}
+
+.cw-composer > .attachment-error,
+.rs-composer > .attachment-error {
+  margin: 12px 14px 0;
+}
+
+.composer-box .attachment-chips,
+.composer-box .attachment-error {
+  margin-bottom: 0;
+}
+
 .attachment-chip {
   display: inline-flex;
   align-items: center;
