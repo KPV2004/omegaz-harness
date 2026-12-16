@@ -2,6 +2,17 @@
 
 All notable changes to omegaZ. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.6.0] - 2026-12-16
+
+### Added
+- **File & image attachments + clipboard image paste across Chat, Cowork, and Deep Research**:
+  - Attach text, code, Markdown, PDF files (up to 20 MB) and images (`png`/`jpeg`/`webp`/`gif`, up to 10 MB, up to 5 per message) via the paperclip button or clipboard paste (`⌘V` / `Ctrl+V`).
+  - **Multimodal API support**: OpenAI, Anthropic, Gemini, and Ollama providers receive native multimodal image parts; CLI agents receive validated absolute paths in prompts.
+  - **Profile-scoped storage**: files are stored under `~/.omegaz/profiles/<profile>/attachments/` with backend ID/path containment and symlink validation.
+  - **Chat**: persists attachment metadata in SQLite sessions (`messages.attachments` migration) and includes attachment names in Markdown exports.
+  - **Cowork**: saves task attachments, copies them into `.omegaz/attachments/` inside the sandbox (excluded from changeset/Review), and references them in plan, step, and summary prompts.
+  - **Deep Research**: attached text/PDF files become local citation sources in the pipeline, and attached images are sent multimodally to API providers.
+
 ## [0.5.4] - 2026-12-14
 
 ### Fixed
