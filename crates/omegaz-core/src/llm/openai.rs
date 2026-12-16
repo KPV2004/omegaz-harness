@@ -51,17 +51,33 @@ impl OpenAiProvider {
         if !system_prompt.trim().is_empty() {
             req_messages.push(OpenAiMessage {
                 role: "system",
-                content: system_prompt,
+                content: OpenAiContent::Text(system_prompt),
             });
         }
         for msg in messages {
-            req_messages.push(OpenAiMessage {
-                role: match msg.role {
-                    Role::User => "user",
-                    Role::Assistant => "assistant",
-                },
-                content: msg.content.as_str(),
-            });
+            let role = match msg.role {
+                Role::User => "user",
+                Role::Assistant => "assistant",
+            };
+            let content = if msg.images.is_empty() || matches!(msg.role, Role::Assistant) {
+                OpenAiContent::Text(msg.content.as_str())
+            } else {
+                let mut parts = Vec::new();
+                if !msg.content.is_empty() {
+                    parts.push(OpenAiContentPart::Text {
+                        text: msg.content.as_str(),
+                    });
+                }
+                for img in &msg.images {
+                    parts.push(OpenAiContentPart::ImageUrl {
+                        image_url: OpenAiImageUrl {
+                            url: format!("data:{};base64,{}", img.media_type, img.data_base64),
+                        },
+                    });
+                }
+                OpenAiContent::Parts(parts)
+            };
+            req_messages.push(OpenAiMessage { role, content });
         }
 
         OpenAiRequest {
@@ -97,7 +113,26 @@ struct OpenAiStreamOptions {
 #[derive(Serialize)]
 struct OpenAiMessage<'a> {
     role: &'a str,
-    content: &'a str,
+    content: OpenAiContent<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum OpenAiContent<'a> {
+    Text(&'a str),
+    Parts(Vec<OpenAiContentPart<'a>>),
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum OpenAiContentPart<'a> {
+    Text { text: &'a str },
+    ImageUrl { image_url: OpenAiImageUrl },
+}
+
+#[derive(Serialize)]
+struct OpenAiImageUrl {
+    url: String,
 }
 
 #[derive(Deserialize)]
@@ -283,6 +318,29 @@ mod tests {
     }
 
     #[test]
+    fn builds_multimodal_openai_request_with_image_parts() {
+        let p = OpenAiProvider::with_base_url(
+            "sk-test".into(),
+            DEFAULT_OPENAI_URL.into(),
+            "auto".into(),
+        );
+        let msgs = vec![Message {
+            role: Role::User,
+            content: "describe".into(),
+            images: vec![super::super::MessageImage {
+                media_type: "image/png".into(),
+                data_base64: "QUJD".into(),
+            }],
+        }];
+        let val = serde_json::to_value(p.build_request("", &msgs, false)).unwrap();
+        let content = &val["messages"][0]["content"];
+        assert_eq!(content[0]["type"], "text");
+        assert_eq!(content[0]["text"], "describe");
+        assert_eq!(content[1]["type"], "image_url");
+        assert_eq!(content[1]["image_url"]["url"], "data:image/png;base64,QUJD");
+    }
+
+    #[test]
     fn builds_openai_request_and_parses_stream_chunk() {
         let p = OpenAiProvider::with_base_url(
             "sk-test".into(),
@@ -290,6 +348,7 @@ mod tests {
             "auto".into(),
         );
         let msgs = vec![Message {
+            images: Vec::new(),
             role: Role::User,
             content: "ping".into(),
         }];

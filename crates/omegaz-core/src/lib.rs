@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod attachments;
 pub mod coding;
 pub mod config;
 pub mod cowork;

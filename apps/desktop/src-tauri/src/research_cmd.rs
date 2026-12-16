@@ -36,6 +36,8 @@ pub struct DeepResearchRequest {
     pub provider_override: Option<String>,
     #[serde(default)]
     pub model_override: Option<String>,
+    #[serde(default)]
+    pub attachments: Vec<crate::attachments::AttachmentDto>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -122,10 +124,60 @@ pub async fn deep_research(
     }
 
     let question = req.question.trim();
-    if question.is_empty() {
+    if question.is_empty() && req.attachments.is_empty() {
         return Err("Ask a question to research.".to_string());
     }
-    let (question, redactions) = privacy::redact_secrets(question);
+    let (redacted_question, redactions) = privacy::redact_secrets(question);
+    let mut question = if redacted_question.trim().is_empty() {
+        "Summarize the attached files and images with citations.".to_string()
+    } else {
+        redacted_question
+    };
+
+    let is_cli_agent = llm::provider_runs_own_tools(&profile.provider);
+    let mut local_chunks: Vec<omegaz_core::research::CitationChunk> = Vec::new();
+    let mut images: Vec<llm::MessageImage> = Vec::new();
+    for att in &req.attachments {
+        if att.is_image() {
+            let path = crate::attachments::resolve_attachment_path(&home, &active_name, att)?;
+            if is_cli_agent {
+                question.push_str(&format!(
+                    "\n[Attached image: {} — {}]",
+                    att.name,
+                    path.display()
+                ));
+            } else {
+                let data = crate::attachments::read_attachment_base64(&home, &active_name, att)?;
+                let media_type = if att.mime.starts_with("image/") {
+                    att.mime.clone()
+                } else {
+                    "image/png".to_string()
+                };
+                images.push(llm::MessageImage {
+                    media_type,
+                    data_base64: data,
+                });
+                question.push_str(&format!("\n[Attached image: {}]", att.name));
+            }
+        } else {
+            let path = crate::attachments::resolve_attachment_path(&home, &active_name, att)?;
+            let chunks = omegaz_core::research::chunk_any_local_file(&path, 1_600)
+                .map_err(|e| format!("failed to read '{}': {e:#}", att.name))?;
+            for mut chunk in chunks {
+                chunk.id = local_chunks.len() + 1;
+                local_chunks.push(chunk);
+            }
+            if is_cli_agent {
+                question.push_str(&format!(
+                    "\n[Attached file: {} — {}]",
+                    att.name,
+                    path.display()
+                ));
+            } else {
+                question.push_str(&format!("\n[Attached file: {}]", att.name));
+            }
+        }
+    }
 
     let search = search::resolve_search_provider(&cfg.research)
         .map_err(|e| format!("{e:#}"))?
@@ -140,7 +192,9 @@ pub async fn deep_research(
         search.as_ref(),
         &WebPages,
         PipelineConfig::default(),
-    );
+    )
+    .with_local_sources(local_chunks)
+    .with_images(images);
     let progress = move |event: ResearchEvent| {
         let _ = on_event.send(event);
     };

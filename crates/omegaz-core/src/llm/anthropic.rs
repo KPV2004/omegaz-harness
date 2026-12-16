@@ -54,12 +54,34 @@ impl AnthropicProvider {
 
         let req_messages = messages
             .iter()
-            .map(|msg| AnthropicMessage {
-                role: match msg.role {
-                    Role::User => "user",
-                    Role::Assistant => "assistant",
-                },
-                content: msg.content.as_str(),
+            .map(|msg| {
+                let content = if msg.images.is_empty() || matches!(msg.role, Role::Assistant) {
+                    AnthropicContent::Text(msg.content.as_str())
+                } else {
+                    let mut blocks = Vec::new();
+                    if !msg.content.is_empty() {
+                        blocks.push(AnthropicContentBlockIn::Text {
+                            text: msg.content.as_str(),
+                        });
+                    }
+                    for img in &msg.images {
+                        blocks.push(AnthropicContentBlockIn::Image {
+                            source: AnthropicImageSource {
+                                source_type: "base64",
+                                media_type: img.media_type.as_str(),
+                                data: img.data_base64.as_str(),
+                            },
+                        });
+                    }
+                    AnthropicContent::Blocks(blocks)
+                };
+                AnthropicMessage {
+                    role: match msg.role {
+                        Role::User => "user",
+                        Role::Assistant => "assistant",
+                    },
+                    content,
+                }
             })
             .collect();
 
@@ -101,7 +123,29 @@ struct AnthropicCacheControl {
 #[derive(Serialize)]
 struct AnthropicMessage<'a> {
     role: &'a str,
-    content: &'a str,
+    content: AnthropicContent<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum AnthropicContent<'a> {
+    Text(&'a str),
+    Blocks(Vec<AnthropicContentBlockIn<'a>>),
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum AnthropicContentBlockIn<'a> {
+    Text { text: &'a str },
+    Image { source: AnthropicImageSource<'a> },
+}
+
+#[derive(Serialize)]
+struct AnthropicImageSource<'a> {
+    #[serde(rename = "type")]
+    source_type: &'static str,
+    media_type: &'a str,
+    data: &'a str,
 }
 
 #[derive(Deserialize)]
@@ -311,11 +355,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn request_payload_includes_image_block() {
+        let provider = AnthropicProvider::new("test-key".into(), "auto".into());
+        let messages = vec![Message {
+            role: Role::User,
+            content: "describe".into(),
+            images: vec![super::super::MessageImage {
+                media_type: "image/jpeg".into(),
+                data_base64: "QUJD".into(),
+            }],
+        }];
+        let req = provider.build_request("", &messages, false);
+        let json = serde_json::to_value(&req).unwrap();
+        let blocks = &json["messages"][0]["content"];
+        assert_eq!(blocks[0]["type"], "text");
+        assert_eq!(blocks[1]["type"], "image");
+        assert_eq!(blocks[1]["source"]["type"], "base64");
+        assert_eq!(blocks[1]["source"]["media_type"], "image/jpeg");
+        assert_eq!(blocks[1]["source"]["data"], "QUJD");
+    }
+
+    #[test]
     fn request_payload_includes_ephemeral_cache_control() {
         let provider = AnthropicProvider::new("test-key".into(), "auto".into());
         assert_eq!(provider.model, "claude-sonnet-4-5");
 
         let messages = vec![Message {
+            images: Vec::new(),
             role: Role::User,
             content: "Summarize the project".into(),
         }];

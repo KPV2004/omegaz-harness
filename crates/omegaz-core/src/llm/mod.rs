@@ -32,10 +32,30 @@ pub enum Role {
     Assistant,
 }
 
+/// An image attached to a user message, already base64-encoded. Providers that support
+/// vision serialize this as their native image part; CLI agents get a file path note in
+/// the text content instead (they read the file themselves).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageImage {
+    pub media_type: String,
+    pub data_base64: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct Message {
     pub role: Role,
     pub content: String,
+    pub images: Vec<MessageImage>,
+}
+
+impl Message {
+    pub fn text(role: Role, content: impl Into<String>) -> Self {
+        Self {
+            role,
+            content: content.into(),
+            images: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]

@@ -50,6 +50,31 @@ impl SessionStore {
         )
         .context("failed to initialize session tables")?;
 
+        // Older databases have no attachments column; add it once in place.
+        let has_attachments = {
+            let mut stmt = conn
+                .prepare("PRAGMA table_info(messages)")
+                .context("failed to inspect messages table")?;
+            let rows = stmt
+                .query_map([], |row| row.get::<_, String>(1))
+                .context("failed to read messages columns")?;
+            let mut found = false;
+            for name in rows.flatten() {
+                if name == "attachments" {
+                    found = true;
+                    break;
+                }
+            }
+            found
+        };
+        if !has_attachments {
+            conn.execute(
+                "ALTER TABLE messages ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'",
+                [],
+            )
+            .context("failed to add attachments column to messages")?;
+        }
+
         Ok(Self { conn })
     }
 
@@ -65,6 +90,16 @@ impl SessionStore {
     }
 
     pub fn append_message(&self, session_id: &str, role: Role, content: &str) -> Result<()> {
+        self.append_message_with_attachments(session_id, role, content, "[]")
+    }
+
+    pub fn append_message_with_attachments(
+        &self,
+        session_id: &str,
+        role: Role,
+        content: &str,
+        attachments_json: &str,
+    ) -> Result<()> {
         let now = unix_timestamp_secs();
         let role_str = match role {
             Role::User => "user",
@@ -72,8 +107,8 @@ impl SessionStore {
         };
         self.conn
             .execute(
-                "INSERT INTO messages (session_id, role, content, created_at) VALUES (?1, ?2, ?3, ?4)",
-                params![session_id, role_str, content, now],
+                "INSERT INTO messages (session_id, role, content, attachments, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![session_id, role_str, content, attachments_json, now],
             )
             .with_context(|| format!("failed to append message to session '{session_id}'"))?;
         Ok(())
@@ -156,7 +191,7 @@ impl SessionStore {
             )
             .with_context(|| format!("failed to fetch session '{session_id}'"))?;
 
-        let messages = self.load_messages(session_id)?;
+        let messages = self.load_messages_with_attachments(session_id)?;
         let mut markdown = format!("# {title}\n\n> Exported from omegaZ (Ωz)\n\n---\n");
         for msg in messages {
             let speaker = match msg.role {
@@ -164,15 +199,35 @@ impl SessionStore {
                 Role::Assistant => "omegaZ",
             };
             markdown.push_str(&format!("\n### {speaker}\n{}\n", msg.content));
+            if let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(&msg.attachments_json)
+                && !items.is_empty()
+            {
+                let names: Vec<String> = items
+                    .iter()
+                    .filter_map(|item| item.get("name").and_then(|v| v.as_str()))
+                    .map(ToString::to_string)
+                    .collect();
+                if !names.is_empty() {
+                    markdown.push_str(&format!("\nAttachments: {}\n", names.join(", ")));
+                }
+            }
         }
         Ok((title, markdown))
     }
 
     pub fn load_messages(&self, session_id: &str) -> Result<Vec<Message>> {
+        Ok(self
+            .load_messages_with_attachments(session_id)?
+            .into_iter()
+            .map(|m| Message::text(m.role, m.content))
+            .collect())
+    }
+
+    pub fn load_messages_with_attachments(&self, session_id: &str) -> Result<Vec<StoredMessage>> {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT role, content \
+                "SELECT role, content, attachments \
                  FROM messages \
                  WHERE session_id = ?1 \
                  ORDER BY id ASC",
@@ -183,22 +238,36 @@ impl SessionStore {
             .query_map(params![session_id], |row| {
                 let role: String = row.get(0)?;
                 let content: String = row.get(1)?;
-                Ok((role, content))
+                let attachments_json: String = row.get(2)?;
+                Ok((role, content, attachments_json))
             })
             .context("failed to execute load_messages query")?;
 
         let mut messages = Vec::new();
         for row in rows {
-            let (role_str, content) = row.context("failed to decode message row")?;
+            let (role_str, content, attachments_json) =
+                row.context("failed to decode message row")?;
             let role = match role_str.as_str() {
                 "user" => Role::User,
                 "assistant" => Role::Assistant,
                 other => bail!("unknown message role in database: '{other}'"),
             };
-            messages.push(Message { role, content });
+            messages.push(StoredMessage {
+                role,
+                content,
+                attachments_json,
+            });
         }
         Ok(messages)
     }
+}
+
+/// A stored message with its serialized attachment metadata (opaque to core).
+#[derive(Debug, Clone)]
+pub struct StoredMessage {
+    pub role: Role,
+    pub content: String,
+    pub attachments_json: String,
 }
 
 fn collect_session_summaries<P: rusqlite::Params>(
@@ -358,6 +427,24 @@ mod tests {
         let none = store.search_sessions("default", "nonexistent").unwrap();
         assert!(none.is_empty());
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn attachments_round_trip_and_export_names() {
+        let (dir, db_path) = make_temp_db("attachments");
+        let store = SessionStore::open(&db_path).unwrap();
+        store
+            .create_session("sess-att", "personal", "With files")
+            .unwrap();
+        let json = r#"[{"id":"id1","name":"notes.md","path":"/tmp/notes.md","mime":"text/markdown","kind":"file","size":12}]"#;
+        store
+            .append_message_with_attachments("sess-att", Role::User, "Check this", json)
+            .unwrap();
+        let rows = store.load_messages_with_attachments("sess-att").unwrap();
+        assert_eq!(rows[0].attachments_json, json);
+        let (_, markdown) = store.export_session_markdown("sess-att").unwrap();
+        assert!(markdown.contains("Attachments: notes.md"), "{markdown}");
         let _ = fs::remove_dir_all(&dir);
     }
 

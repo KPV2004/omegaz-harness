@@ -47,7 +47,16 @@ struct GeminiContent<'a> {
 
 #[derive(Serialize)]
 struct GeminiPart<'a> {
-    text: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none", rename = "inline_data")]
+    inline_data: Option<GeminiInlineData<'a>>,
+}
+
+#[derive(Serialize)]
+struct GeminiInlineData<'a> {
+    mime_type: &'a str,
+    data: &'a str,
 }
 
 #[derive(Deserialize)]
@@ -98,7 +107,8 @@ impl LlmProvider for GeminiProvider {
             Some(GeminiContent {
                 role: None,
                 parts: vec![GeminiPart {
-                    text: system_prompt,
+                    text: Some(system_prompt),
+                    inline_data: None,
                 }],
             })
         };
@@ -106,14 +116,32 @@ impl LlmProvider for GeminiProvider {
         // ยืมข้อความ (&str) จาก messages โดยตรง ไม่ต้อง clone String!
         let contents: Vec<GeminiContent<'_>> = messages
             .iter()
-            .map(|msg| GeminiContent {
-                role: Some(match msg.role {
-                    Role::User => "user",
-                    Role::Assistant => "model",
-                }),
-                parts: vec![GeminiPart {
-                    text: msg.content.as_str(),
-                }],
+            .map(|msg| {
+                let mut parts = Vec::new();
+                if !msg.content.is_empty() || msg.images.is_empty() {
+                    parts.push(GeminiPart {
+                        text: Some(msg.content.as_str()),
+                        inline_data: None,
+                    });
+                }
+                if matches!(msg.role, Role::User) {
+                    for img in &msg.images {
+                        parts.push(GeminiPart {
+                            text: None,
+                            inline_data: Some(GeminiInlineData {
+                                mime_type: img.media_type.as_str(),
+                                data: img.data_base64.as_str(),
+                            }),
+                        });
+                    }
+                }
+                GeminiContent {
+                    role: Some(match msg.role {
+                        Role::User => "user",
+                        Role::Assistant => "model",
+                    }),
+                    parts,
+                }
             })
             .collect();
 
@@ -183,5 +211,20 @@ mod tests {
 
         let p_explicit = GeminiProvider::new("key".into(), "gemini-2.5-pro".into());
         assert_eq!(p_explicit.model, "gemini-2.5-pro");
+    }
+
+    #[test]
+    fn gemini_part_serializes_inline_image_data() {
+        let part = GeminiPart {
+            text: None,
+            inline_data: Some(GeminiInlineData {
+                mime_type: "image/png",
+                data: "QUJD",
+            }),
+        };
+        let json = serde_json::to_value(&part).unwrap();
+        assert_eq!(json["inline_data"]["mime_type"], "image/png");
+        assert_eq!(json["inline_data"]["data"], "QUJD");
+        assert!(json.get("text").is_none());
     }
 }

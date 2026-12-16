@@ -7,6 +7,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::attachments::AttachmentDto;
+
 pub mod files;
 pub mod sandbox;
 pub mod verify;
@@ -100,6 +102,10 @@ pub struct CoworkTask {
     pub workspace: String,
     #[serde(default)]
     pub constraints: String,
+    /// Files/images attached when the task was created (metadata only; bytes live in the
+    /// profile attachment folder and are copied into the sandbox for execution).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<AttachmentDto>,
     pub provider: String,
     pub model: String,
     pub autonomy: CoworkAutonomy,
@@ -253,11 +259,21 @@ impl CoworkStore {
 }
 
 pub fn build_plan_prompt(goal: &str, workspace: &str, constraints: &str) -> String {
+    build_plan_prompt_with_attachments(goal, workspace, constraints, &[])
+}
+
+pub fn build_plan_prompt_with_attachments(
+    goal: &str,
+    workspace: &str,
+    constraints: &str,
+    attachments: &[AttachmentDto],
+) -> String {
     let constraints_text = if constraints.trim().is_empty() {
         "None"
     } else {
         constraints.trim()
     };
+    let attachments_text = format_task_attachments(attachments);
 
     format!(
         "You are planning a cowork task.\n\
@@ -269,7 +285,7 @@ pub fn build_plan_prompt(goal: &str, workspace: &str, constraints: &str) -> Stri
          {workspace}\n\
          \n\
          Constraints:\n\
-         {constraints_text}\n\
+         {constraints_text}{attachments_text}\n\
          \n\
          Break this task into 3 to 7 concrete, actionable steps in execution order.\n\
          Return ONLY a JSON array of step titles, with no extra commentary or markdown:\n\
@@ -277,6 +293,17 @@ pub fn build_plan_prompt(goal: &str, workspace: &str, constraints: &str) -> Stri
         goal = goal.trim(),
         workspace = workspace.trim(),
     )
+}
+
+fn format_task_attachments(attachments: &[AttachmentDto]) -> String {
+    if attachments.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("\n\nAttached files/images (read them when relevant):\n");
+    for att in attachments {
+        out.push_str(&format!("- {} ({}) — {}\n", att.name, att.kind, att.path));
+    }
+    out
 }
 
 pub fn parse_plan_steps(raw: &str) -> Vec<String> {
@@ -324,6 +351,10 @@ pub fn build_step_prompt(task: &CoworkTask, step_index: usize) -> String {
 
     if !task.constraints.trim().is_empty() {
         out.push_str(&format!("Constraints:\n{}\n\n", task.constraints.trim()));
+    }
+    if !task.attachments.is_empty() {
+        out.push_str(&format_task_attachments(&task.attachments));
+        out.push('\n');
     }
 
     let completed: Vec<(usize, &CoworkStep)> = task
@@ -390,6 +421,10 @@ pub fn build_summary_prompt(task: &CoworkTask) -> String {
 
     if !task.constraints.trim().is_empty() {
         out.push_str(&format!("Constraints:\n{}\n\n", task.constraints.trim()));
+    }
+    if !task.attachments.is_empty() {
+        out.push_str(&format_task_attachments(&task.attachments));
+        out.push('\n');
     }
 
     if !task.steering.is_empty() {
@@ -586,6 +621,7 @@ mod tests {
             goal: "Refactor authentication module".to_string(),
             workspace: "/tmp/workspace".to_string(),
             constraints: "Do not break existing API".to_string(),
+            attachments: Vec::new(),
             provider: "openai".to_string(),
             model: "gpt-4o".to_string(),
             autonomy: CoworkAutonomy::Sandbox,
@@ -753,6 +789,44 @@ mod tests {
         assert!(summary_prompt.contains("Refactor authentication module"));
         assert!(summary_prompt.contains("Audit existing auth handlers"));
         assert!(summary_prompt.contains("Implement token refresh helper"));
+    }
+
+    #[test]
+    fn prompts_include_attachment_paths_and_legacy_tasks_still_load() {
+        let mut task = sample_task("task-att", "default", 200);
+        task.attachments.push(AttachmentDto {
+            id: "id-notes".into(),
+            name: "notes.md".into(),
+            path: "/attachments/notes.md".into(),
+            mime: "text/markdown".into(),
+            kind: "file".into(),
+            size: 10,
+        });
+        assert!(
+            build_step_prompt(&task, 1).contains("/attachments/notes.md"),
+            "step prompt should tell the agent where the attachment is"
+        );
+        assert!(
+            build_plan_prompt_with_attachments("goal", "/repo", "", &task.attachments)
+                .contains("notes.md")
+        );
+        let legacy = serde_json::json!({
+            "id": "legacy",
+            "profile": "default",
+            "goal": "g",
+            "workspace": "/tmp",
+            "provider": "openai",
+            "model": "gpt-4o",
+            "autonomy": "sandbox",
+            "status": "running",
+            "plan": [],
+            "summary": null,
+            "created_at": 1,
+            "updated_at": 1
+        });
+        let loaded: CoworkTask =
+            serde_json::from_value(legacy).expect("legacy task without attachments");
+        assert!(loaded.attachments.is_empty());
     }
 
     #[test]

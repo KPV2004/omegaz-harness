@@ -67,6 +67,8 @@ pub enum SourceKind {
     WebPage,
     /// only the search result snippet (the page couldn't be read)
     SearchSnippet,
+    /// a local file or PDF attached by the user
+    LocalFile,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,6 +164,8 @@ pub struct DeepResearch<'a> {
     pub search: &'a dyn SearchProvider,
     pub pages: &'a dyn PageSource,
     pub config: PipelineConfig,
+    local_chunks: Vec<CitationChunk>,
+    images: Vec<crate::llm::MessageImage>,
     usage: Mutex<Option<Usage>>,
 }
 
@@ -177,8 +181,22 @@ impl<'a> DeepResearch<'a> {
             search,
             pages,
             config,
+            local_chunks: Vec::new(),
+            images: Vec::new(),
             usage: Mutex::new(None),
         }
+    }
+
+    /// Local files/PDFs attached to the question, treated as extra pre-fetched sources.
+    pub fn with_local_sources(mut self, chunks: Vec<CitationChunk>) -> Self {
+        self.local_chunks = chunks;
+        self
+    }
+
+    /// Vision images attached to the question, sent with every model call.
+    pub fn with_images(mut self, images: Vec<crate::llm::MessageImage>) -> Self {
+        self.images = images;
+        self
     }
 
     /// Token usage of every model call made so far.
@@ -280,6 +298,7 @@ impl<'a> DeepResearch<'a> {
                 &[Message {
                     role: Role::User,
                     content: prompt,
+                    images: self.images.clone(),
                 }],
             )
             .await?;
@@ -405,7 +424,26 @@ impl<'a> DeepResearch<'a> {
                 }
             }
         }
-        let picked = pick_relevant(&sq.question, candidates, self.config.chunks_per_worker);
+        let mut picked = if self.local_chunks.is_empty() {
+            pick_relevant(&sq.question, candidates, self.config.chunks_per_worker)
+        } else {
+            // Always give local attachments a fair slot, then fill with web sources.
+            let local_cap = (self.config.chunks_per_worker / 2).max(1);
+            let local_candidates: Vec<_> = self
+                .local_chunks
+                .iter()
+                .cloned()
+                .map(|c| (c, SourceKind::LocalFile))
+                .collect();
+            let mut selected = pick_relevant(&sq.question, local_candidates, local_cap);
+            let remaining = self.config.chunks_per_worker.saturating_sub(selected.len());
+            if remaining > 0 {
+                selected.extend(pick_relevant(&sq.question, candidates, remaining));
+            }
+            selected
+        };
+        // Drop duplicate chunks so local and web sources don't repeat the same text.
+        picked.dedup_by(|a, b| a.0.source == b.0.source && a.0.excerpt == b.0.excerpt);
         if picked.is_empty() {
             progress(ResearchEvent::Extracted {
                 sub_question_id: sq.id,
@@ -890,6 +928,44 @@ mod tests {
             events[writing + 1..]
                 .iter()
                 .all(|e| matches!(e, ResearchEvent::Warning { .. }))
+        );
+    }
+
+    #[tokio::test]
+    async fn local_attached_chunks_become_cited_sources_without_web_results() {
+        let llm = ScriptedLlm {
+            critic_gaps_first_round: false,
+            critic_calls: Mutex::new(0),
+            prompts: Mutex::new(Vec::new()),
+        };
+        struct EmptySearch;
+        #[async_trait]
+        impl SearchProvider for EmptySearch {
+            fn id(&self) -> &'static str {
+                "empty"
+            }
+            async fn search(&self, _q: &str, _m: usize) -> Result<Vec<SearchHit>> {
+                Ok(Vec::new())
+            }
+        }
+        let local = CitationChunk {
+            id: 1,
+            source: "notes.md".into(),
+            location: "L1-L1".into(),
+            excerpt: "WASI is a system interface for WebAssembly.".into(),
+        };
+        let research = DeepResearch::new(&llm, &EmptySearch, &FakePages, PipelineConfig::default())
+            .with_local_sources(vec![local]);
+        let (_events, progress) = collector();
+        let report = research.run("What is WASI?", &progress).await.unwrap();
+        assert!(
+            report.evidence_count >= 1,
+            "local claim should be extracted"
+        );
+        assert!(
+            report.sources.iter().any(|s| s.url == "notes.md"),
+            "local attachment should appear in sources: {:?}",
+            report.sources
         );
     }
 
